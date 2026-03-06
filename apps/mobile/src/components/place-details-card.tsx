@@ -13,6 +13,8 @@ type PlaceDetailsCardProps = {
   place: Place;
   onPressDirections: () => void;
   onPressWebsite: () => void;
+  onToggleFavorite: () => void;
+  isFavorite: boolean;
   websiteDisabled?: boolean;
 };
 
@@ -20,6 +22,8 @@ export function PlaceDetailsCard({
   place,
   onPressDirections,
   onPressWebsite,
+  onToggleFavorite,
+  isFavorite,
   websiteDisabled
 }: PlaceDetailsCardProps) {
   return (
@@ -44,6 +48,12 @@ export function PlaceDetailsCard({
       </Text>
 
       <View className="mt-3 flex-row gap-2">
+        <Button
+          className="flex-1"
+          variant={isFavorite ? "default" : "secondary"}
+          label={isFavorite ? "Saved" : "Save"}
+          onPress={onToggleFavorite}
+        />
         <Button className="flex-1" variant="secondary" label="Directions" onPress={onPressDirections} />
         <Button
           className="flex-1"

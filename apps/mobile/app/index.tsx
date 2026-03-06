@@ -17,6 +17,7 @@ import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSearchStore } from "@/stores/useSearchStore";
+import { useFavoritesStore, type FavoritePlace } from "@/stores/useFavoritesStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -78,6 +79,7 @@ function buildDirectionsUrl(latitude: number, longitude: number, name: string): 
 
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
+  const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
   const location = useDeviceLocation();
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
@@ -194,6 +196,29 @@ export default function HomeScreen() {
     await openExternalUrl(url, "Could not open the website link.");
   }
 
+  function onFavoriteToggle() {
+    if (!selectedPlace) return;
+    toggleFavorite({
+      id: selectedPlace.id,
+      name: selectedPlace.name,
+      category: selectedPlace.category,
+      address: selectedPlace.address,
+      latitude: selectedPlace.latitude,
+      longitude: selectedPlace.longitude,
+      website: selectedPlace.website,
+      source: selectedPlace.source
+    });
+  }
+
+  function onFavoritePress(favorite: FavoritePlace) {
+    setPrompt(favorite.name);
+    const payload = buildPayload(favorite.name);
+    if (!payload) return;
+
+    setSelectedPlaceId(null);
+    setRequestPayload(payload);
+  }
+
   return (
     <SafeAreaView className="flex-1 bg-background">
       <LinearGradient
@@ -266,6 +291,25 @@ export default function HomeScreen() {
           ))}
         </ScrollView>
 
+        {favorites.length ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            className="mb-3"
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {favorites.slice(0, 10).map((favorite) => (
+              <Pressable
+                key={favorite.id}
+                className="rounded-full border border-accent bg-accent/20 px-4 py-2"
+                onPress={() => onFavoritePress(favorite)}
+              >
+                <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+
         <Card className="flex-1 overflow-hidden p-0">
           <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
             <MapLibreGL.Camera
@@ -298,6 +342,8 @@ export default function HomeScreen() {
             place={selectedPlace}
             onPressDirections={onDirectionsPress}
             onPressWebsite={onWebsitePress}
+            onToggleFavorite={onFavoriteToggle}
+            isFavorite={isFavorite(selectedPlace.id)}
             websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
           />
         ) : null}
