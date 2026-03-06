@@ -3,6 +3,11 @@ import { findPlacesByPrompt, geocodeLocation } from "./osm";
 import { parsePrompt } from "./prompt";
 import { buildSearchCacheKey, getCachedSearch, setCachedSearch } from "./cache";
 
+function formatRadiusLabel(meters: number): string {
+  if (meters < 1000) return `${meters}m`;
+  return `${(meters / 1000).toFixed(1).replace(".0", "")}km`;
+}
+
 export async function searchByPrompt({
   prompt,
   latitude,
@@ -35,11 +40,13 @@ export async function searchByPrompt({
     throw new Error("Location is required: send either coordinates or include a location in prompt.");
   }
 
+  const effectiveRadiusMeters = parsed.radiusHintMeters ?? radiusMeters;
+
   const cacheKey = buildSearchCacheKey({
     prompt,
     latitude: center.latitude,
     longitude: center.longitude,
-    radiusMeters
+    radiusMeters: effectiveRadiusMeters
   });
   const cached = getCachedSearch(cacheKey);
   if (cached) return cached;
@@ -47,12 +54,12 @@ export async function searchByPrompt({
   const places = await findPlacesByPrompt({
     center,
     parsed,
-    radiusMeters,
+    radiusMeters: effectiveRadiusMeters,
     contact
   });
 
   const response: PromptSearchResponse = {
-    interpretedQuery: `${parsed.category}${parsed.locationHint ? ` in ${parsed.locationHint}` : " nearby"}`,
+    interpretedQuery: `${parsed.category}${parsed.locationHint ? ` in ${parsed.locationHint}` : " nearby"} within ${formatRadiusLabel(effectiveRadiusMeters)}`,
     center,
     places
   };

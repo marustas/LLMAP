@@ -11,9 +11,12 @@ export type ParsedPrompt = {
   locationHint?: string;
   queryTerms: string[];
   rawPrompt: string;
+  radiusHintMeters?: number;
 };
 
 const LOCATION_PATTERN = /\b(?:in|near|around)\s+([\p{L}\d\s,'-]{2,})$/iu;
+const RADIUS_PATTERN =
+  /\b(?:within|in|around|near|radius)?\s*(\d+(?:[.,]\d+)?)\s*(km|kilometer|kilometers|m|meter|meters)\b/iu;
 const STOPWORDS = new Set([
   "nearby",
   "cool",
@@ -30,8 +33,23 @@ const STOPWORDS = new Set([
   "top",
   "very",
   "the",
-  "and"
+  "and",
+  "meter",
+  "meters",
+  "kilometer",
+  "kilometers"
 ]);
+
+function normalizeRadiusHint(rawValue: string, rawUnit: string): number | undefined {
+  const parsedValue = Number(rawValue.replace(",", "."));
+  if (!Number.isFinite(parsedValue) || parsedValue <= 0) return undefined;
+
+  const unit = rawUnit.toLowerCase();
+  const meters = unit.startsWith("k") ? parsedValue * 1000 : parsedValue;
+
+  const clamped = Math.min(Math.max(meters, 300), 50_000);
+  return Math.round(clamped);
+}
 
 export function parsePrompt(rawPrompt: string): ParsedPrompt {
   const prompt = rawPrompt.trim();
@@ -44,12 +62,17 @@ export function parsePrompt(rawPrompt: string): ParsedPrompt {
 
   const locationMatch = prompt.match(LOCATION_PATTERN);
   const locationHint = locationMatch?.[1]?.trim();
+  const radiusMatch = prompt.match(RADIUS_PATTERN);
+  const radiusHintMeters = radiusMatch
+    ? normalizeRadiusHint(radiusMatch[1] ?? "", radiusMatch[2] ?? "")
+    : undefined;
 
   const withoutLocation = locationHint
     ? prompt.slice(0, locationMatch?.index).trim()
     : prompt;
+  const withoutRadius = withoutLocation.replace(RADIUS_PATTERN, " ").trim();
 
-  const queryTerms = withoutLocation
+  const queryTerms = withoutRadius
     .toLowerCase()
     .replace(/[^\p{L}\d\s]/gu, " ")
     .split(/\s+/)
@@ -60,6 +83,7 @@ export function parsePrompt(rawPrompt: string): ParsedPrompt {
     category: matchedCategory,
     locationHint,
     queryTerms,
-    rawPrompt: prompt
+    rawPrompt: prompt,
+    radiusHintMeters
   };
 }
