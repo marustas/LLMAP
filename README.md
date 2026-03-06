@@ -55,6 +55,9 @@ npm run dev:mobile
 
 - For physical devices, set `EXPO_PUBLIC_API_URL` to your machine LAN IP (for example `http://192.168.1.25:8787`).
 - Add `OSM_CONTACT` in `apps/api/.env` so requests include a contact in `User-Agent`.
+- API includes a built-in fixed-window limiter for `/search`:
+  - `SEARCH_RATE_LIMIT_MAX` (default `40`)
+  - `SEARCH_RATE_LIMIT_WINDOW_MS` (default `60000`)
 - MapLibre is a native module. Build a dev client after dependency changes:
 
 ```bash

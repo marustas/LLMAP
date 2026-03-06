@@ -6,15 +6,36 @@ import {
   promptSearchResponseSchema
 } from "@llmap/shared";
 import { searchByPrompt } from "./search";
+import { consumeSearchRateLimit } from "./rate-limit";
 
 const app = new Hono();
 
 app.use("*", cors({ origin: process.env.CORS_ORIGIN ?? "*" }));
 
+const searchRateLimitMax = Number(process.env.SEARCH_RATE_LIMIT_MAX ?? 40);
+const searchRateLimitWindowMs = Number(process.env.SEARCH_RATE_LIMIT_WINDOW_MS ?? 60_000);
+
 app.get("/health", (c) => c.json({ ok: true, service: "llmap-api" }));
 
 app.post("/search", async (c) => {
   try {
+    const rateLimit = consumeSearchRateLimit({
+      c,
+      maxRequests: searchRateLimitMax,
+      windowMs: searchRateLimitWindowMs
+    });
+
+    if (!rateLimit.allowed) {
+      c.header("Retry-After", String(rateLimit.retryAfterSec));
+      return c.json(
+        {
+          error: "Rate limit exceeded. Please retry later.",
+          retryAfterSec: rateLimit.retryAfterSec
+        },
+        429
+      );
+    }
+
     const body = await c.req.json();
     const parsedRequest = promptSearchRequestSchema.safeParse(body);
 
