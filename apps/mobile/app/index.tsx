@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -16,17 +16,26 @@ import { useSearchStore } from "@/stores/useSearchStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
   latitude: 54.6872,
   longitude: 25.2797
 };
 
+function formatDistance(distanceMeters: number | undefined): string {
+  if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
+  if (distanceMeters < 1000) return `${Math.round(distanceMeters)} m`;
+  return `${(distanceMeters / 1000).toFixed(1)} km`;
+}
+
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const location = useDeviceLocation();
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const searchQuery = usePromptSearch(requestPayload);
+  const places = searchQuery.data?.places ?? [];
 
   const center = useMemo(() => {
     if (searchQuery.data?.center) {
@@ -43,9 +52,30 @@ export default function HomeScreen() {
     return FALLBACK_CENTER;
   }, [location.latitude, location.longitude, searchQuery.data?.center]);
 
+  const selectedPlace = useMemo(
+    () => places.find((place) => place.id === selectedPlaceId) ?? places[0],
+    [places, selectedPlaceId]
+  );
+
+  useEffect(() => {
+    if (!places.length) {
+      setSelectedPlaceId(null);
+      return;
+    }
+
+    if (selectedPlaceId && places.some((place) => place.id === selectedPlaceId)) {
+      return;
+    }
+
+    setSelectedPlaceId(places[0].id);
+  }, [places, selectedPlaceId]);
+
   const cameraCenterCoordinate = useMemo(
-    () => [center.longitude, center.latitude] as [number, number],
-    [center.longitude, center.latitude]
+    () =>
+      selectedPlace
+        ? ([selectedPlace.longitude, selectedPlace.latitude] as [number, number])
+        : ([center.longitude, center.latitude] as [number, number]),
+    [center.longitude, center.latitude, selectedPlace]
   );
 
   async function onSearch() {
@@ -72,6 +102,7 @@ export default function HomeScreen() {
       return;
     }
 
+    setSelectedPlaceId(null);
     setRequestPayload(payload);
   }
 
@@ -126,22 +157,63 @@ export default function HomeScreen() {
           <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
             <MapLibreGL.Camera
               centerCoordinate={cameraCenterCoordinate}
-              zoomLevel={12.8}
+              zoomLevel={selectedPlace ? 13.6 : 12.8}
               animationDuration={600}
               animationMode="flyTo"
             />
-            {searchQuery.data?.places.map((place) => (
+            {places.map((place) => (
               <MapLibreGL.PointAnnotation
                 key={place.id}
                 id={place.id}
                 coordinate={[place.longitude, place.latitude]}
                 title={place.name}
+                onSelected={() => setSelectedPlaceId(place.id)}
               >
-                <View className="h-3.5 w-3.5 rounded-full border-2 border-white bg-accent" />
+                <View
+                  className={cn(
+                    "rounded-full border-2 border-white",
+                    selectedPlace?.id === place.id ? "h-4 w-4 bg-[#FFD166]" : "h-3.5 w-3.5 bg-accent"
+                  )}
+                />
               </MapLibreGL.PointAnnotation>
             ))}
           </MapLibreGL.MapView>
         </Card>
+
+        {places.length ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            className="mt-3"
+            contentContainerStyle={{ gap: 10, paddingRight: 2 }}
+          >
+            {places.slice(0, 15).map((place) => (
+              <Pressable
+                key={place.id}
+                onPress={() => setSelectedPlaceId(place.id)}
+                className={cn(
+                  "w-64 rounded-2xl border bg-surface p-3",
+                  selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                )}
+              >
+                <Text className="text-sm font-semibold text-white" numberOfLines={1}>
+                  {place.name}
+                </Text>
+                <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
+                  {place.category} • {formatDistance(place.distanceMeters)}
+                </Text>
+                <Text className="mt-2 text-xs text-muted" numberOfLines={2}>
+                  {place.address ?? "No address available"}
+                </Text>
+                <View className="mt-2 self-start rounded-full border border-border px-2 py-1">
+                  <Text className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                    {place.source}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
 
         <View className="mt-3 mb-2">
           {searchQuery.isFetching ? (
