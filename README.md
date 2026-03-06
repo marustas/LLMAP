@@ -4,7 +4,7 @@ Prompt-first nearby place discovery app.
 
 ## Stack
 
-- Mobile: Expo (React Native + Expo Router), NativeWind (Tailwind), shadcn-style component primitives, TanStack Query, React Native Maps
+- Mobile: Expo (React Native + Expo Router), NativeWind (Tailwind), shadcn-style component primitives, TanStack Query + persisted cache, MapLibre React Native
 - API: Bun + Hono + Zod
 - Data source: OpenStreetMap (Nominatim + Overpass)
 - Shared types: workspace package with Zod schemas
@@ -17,10 +17,12 @@ Prompt-first nearby place discovery app.
 
 ## Quick start
 
+0. Install Bun (required for API runtime): [bun.sh](https://bun.sh)
+
 1. Install dependencies:
 
 ```bash
-bun install
+npm install
 ```
 
 2. Configure env files:
@@ -33,13 +35,13 @@ cp apps/mobile/.env.example apps/mobile/.env
 3. Run backend:
 
 ```bash
-bun run dev:api
+npm run dev:api
 ```
 
 4. Run mobile app:
 
 ```bash
-bun run dev:mobile
+npm run dev:mobile
 ```
 
 ## Prompt search behavior
@@ -53,3 +55,13 @@ bun run dev:mobile
 
 - For physical devices, set `EXPO_PUBLIC_API_URL` to your machine LAN IP (for example `http://192.168.1.25:8787`).
 - Add `OSM_CONTACT` in `apps/api/.env` so requests include a contact in `User-Agent`.
+- MapLibre is a native module. Build a dev client after dependency changes:
+
+```bash
+npx expo prebuild --project-dir apps/mobile
+npm run ios -w @llmap/mobile
+# or
+npm run android -w @llmap/mobile
+```
+
+- Expo Go will not load MapLibre; use the dev build.

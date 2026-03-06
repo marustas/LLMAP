@@ -15,6 +15,7 @@ web-build
 dist
 build
 coverage
+*.tsbuildinfo
 
 # Logs
 *.log

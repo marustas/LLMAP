@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -7,8 +7,9 @@ import {
   View
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import MapView, { Marker } from "react-native-maps";
+import MapLibreGL from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import type { PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useSearchStore } from "@/stores/useSearchStore";
@@ -24,13 +25,14 @@ const FALLBACK_CENTER = {
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const location = useDeviceLocation();
-  const searchMutation = usePromptSearch();
+  const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
+  const searchQuery = usePromptSearch(requestPayload);
 
   const center = useMemo(() => {
-    if (searchMutation.data?.center) {
+    if (searchQuery.data?.center) {
       return {
-        latitude: searchMutation.data.center.latitude,
-        longitude: searchMutation.data.center.longitude
+        latitude: searchQuery.data.center.latitude,
+        longitude: searchQuery.data.center.longitude
       };
     }
 
@@ -39,13 +41,12 @@ export default function HomeScreen() {
     }
 
     return FALLBACK_CENTER;
-  }, [location.latitude, location.longitude, searchMutation.data?.center]);
+  }, [location.latitude, location.longitude, searchQuery.data?.center]);
 
-  const region = {
-    ...center,
-    latitudeDelta: 0.07,
-    longitudeDelta: 0.07
-  };
+  const cameraCenterCoordinate = useMemo(
+    () => [center.longitude, center.latitude] as [number, number],
+    [center.longitude, center.latitude]
+  );
 
   async function onSearch() {
     const cleanPrompt = prompt.trim();
@@ -53,12 +54,25 @@ export default function HomeScreen() {
 
     pushRecentPrompt(cleanPrompt);
 
-    await searchMutation.mutateAsync({
+    const payload: PromptSearchRequest = {
       prompt: cleanPrompt,
       latitude: location.latitude,
       longitude: location.longitude,
       radiusMeters: 4500
-    });
+    };
+
+    if (
+      requestPayload &&
+      requestPayload.prompt === payload.prompt &&
+      requestPayload.latitude === payload.latitude &&
+      requestPayload.longitude === payload.longitude &&
+      requestPayload.radiusMeters === payload.radiusMeters
+    ) {
+      await searchQuery.refetch();
+      return;
+    }
+
+    setRequestPayload(payload);
   }
 
   return (
@@ -83,9 +97,9 @@ export default function HomeScreen() {
           <View className="mt-3 flex-row gap-2">
             <Button
               className="flex-1"
-              label={searchMutation.isPending ? "Searching..." : "Search with prompt"}
+              label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
               onPress={onSearch}
-              disabled={searchMutation.isPending}
+              disabled={searchQuery.isFetching}
             />
             <Button
               className="px-4"
@@ -109,33 +123,43 @@ export default function HomeScreen() {
         </ScrollView>
 
         <Card className="flex-1 overflow-hidden p-0">
-          <MapView style={{ flex: 1 }} initialRegion={region} region={region}>
-            {searchMutation.data?.places.map((place) => (
-              <Marker
+          <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
+            <MapLibreGL.Camera
+              centerCoordinate={cameraCenterCoordinate}
+              zoomLevel={12.8}
+              animationDuration={600}
+              animationMode="flyTo"
+            />
+            {searchQuery.data?.places.map((place) => (
+              <MapLibreGL.PointAnnotation
                 key={place.id}
-                coordinate={{ latitude: place.latitude, longitude: place.longitude }}
+                id={place.id}
+                coordinate={[place.longitude, place.latitude]}
                 title={place.name}
-                description={place.category}
-              />
+              >
+                <View className="h-3.5 w-3.5 rounded-full border-2 border-white bg-accent" />
+              </MapLibreGL.PointAnnotation>
             ))}
-          </MapView>
+          </MapLibreGL.MapView>
         </Card>
 
         <View className="mt-3 mb-2">
-          {searchMutation.isPending ? (
+          {searchQuery.isFetching ? (
             <View className="flex-row items-center gap-2">
               <ActivityIndicator color="#0ACF83" />
               <Text className="text-sm text-muted">Looking through nearby places...</Text>
             </View>
           ) : null}
 
-          {searchMutation.error ? (
-            <Text className="text-sm text-red-300">{searchMutation.error.message}</Text>
+          {searchQuery.error ? (
+            <Text className="text-sm text-red-300">
+              {searchQuery.error instanceof Error ? searchQuery.error.message : "Search failed"}
+            </Text>
           ) : null}
 
-          {searchMutation.data ? (
+          {searchQuery.data ? (
             <Text className="text-sm text-muted">
-              {searchMutation.data.places.length} places found for {searchMutation.data.interpretedQuery}
+              {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery}
             </Text>
           ) : location.error ? (
             <Text className="text-sm text-muted">{location.error} Include a city in prompt to search anyway.</Text>

@@ -1,19 +1,24 @@
 import "../global.css";
 
 import { Stack } from "expo-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-
-const queryClient = new QueryClient();
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import { asyncStoragePersister, queryClient } from "@/lib/query-client";
 
 export default function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider
+      client={queryClient}
+      persistOptions={{
+        persister: asyncStoragePersister,
+        maxAge: 1000 * 60 * 60 * 24
+      }}
+    >
       <Stack
         screenOptions={{
           headerShown: false,
           animation: "fade"
         }}
       />
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   );
 }

@@ -9,8 +9,11 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.14.2",
-    "@llmap/shared": "workspace:*",
+    "@llmap/shared": "0.1.0",
     "hono": "^4.9.6",
     "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "bun-types": "^1.2.21"
   }
 }

@@ -7,11 +7,11 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run dev:all",
-    "dev:all": "bun run dev:api & bun run dev:mobile",
-    "dev:api": "bun run --filter @llmap/api dev",
-    "dev:mobile": "bun run --filter @llmap/mobile dev",
-    "typecheck": "bun run --filter @llmap/shared typecheck && bun run --filter @llmap/api typecheck && bun run --filter @llmap/mobile typecheck"
+    "dev": "npm run dev:all",
+    "dev:all": "npm run dev:api & npm run dev:mobile",
+    "dev:api": "npm run dev -w @llmap/api",
+    "dev:mobile": "npm run dev -w @llmap/mobile",
+    "typecheck": "npm run typecheck -w @llmap/shared && npm run typecheck -w @llmap/api && npm run typecheck -w @llmap/mobile"
   },
   "devDependencies": {
     "typescript": "^5.9.2"

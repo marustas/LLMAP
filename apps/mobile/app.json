@@ -18,7 +18,8 @@
         {
           "locationWhenInUsePermission": "Allow LLMAP to access your location for nearby place discovery."
         }
-      ]
+      ],
+      "@maplibre/maplibre-react-native"
     ],
     "experiments": {
       "typedRoutes": true
