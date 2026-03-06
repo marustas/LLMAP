@@ -1,0 +1,20 @@
+node_modules
+.bun
+.env
+.env.*
+!.env.example
+
+# Expo / React Native
+.expo
+.expo-shared
+android
+ios
+web-build
+
+# Build output
+dist
+build
+coverage
+
+# Logs
+*.log

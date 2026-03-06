@@ -1,0 +1,19 @@
+{
+  "name": "llmap",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run dev:all",
+    "dev:all": "bun run dev:api & bun run dev:mobile",
+    "dev:api": "bun run --filter @llmap/api dev",
+    "dev:mobile": "bun run --filter @llmap/mobile dev",
+    "typecheck": "bun run --filter @llmap/shared typecheck && bun run --filter @llmap/api typecheck && bun run --filter @llmap/mobile typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}
