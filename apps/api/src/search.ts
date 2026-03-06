@@ -1,6 +1,7 @@
 import { type PromptSearchResponse } from "@llmap/shared";
 import { findPlacesByPrompt, geocodeLocation } from "./osm";
 import { parsePrompt } from "./prompt";
+import { buildSearchCacheKey, getCachedSearch, setCachedSearch } from "./cache";
 
 export async function searchByPrompt({
   prompt,
@@ -34,6 +35,15 @@ export async function searchByPrompt({
     throw new Error("Location is required: send either coordinates or include a location in prompt.");
   }
 
+  const cacheKey = buildSearchCacheKey({
+    prompt,
+    latitude: center.latitude,
+    longitude: center.longitude,
+    radiusMeters
+  });
+  const cached = getCachedSearch(cacheKey);
+  if (cached) return cached;
+
   const places = await findPlacesByPrompt({
     center,
     parsed,
@@ -41,9 +51,12 @@ export async function searchByPrompt({
     contact
   });
 
-  return {
+  const response: PromptSearchResponse = {
     interpretedQuery: `${parsed.category}${parsed.locationHint ? ` in ${parsed.locationHint}` : " nearby"}`,
     center,
     places
   };
+
+  setCachedSearch(cacheKey, response);
+  return response;
 }

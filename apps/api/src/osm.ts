@@ -29,6 +29,7 @@ type NominatimPlace = {
 
 const OVERPASS_API = "https://overpass-api.de/api/interpreter";
 const NOMINATIM_SEARCH_API = "https://nominatim.openstreetmap.org/search";
+const REQUEST_TIMEOUT_MS = 12000;
 
 const CATEGORY_TAG_FILTERS: Record<string, string[]> = {
   cafe: ['["amenity"="cafe"]', '["amenity"="coffee_shop"]'],
@@ -45,6 +46,30 @@ const CATEGORY_TEXT_HINT: Record<string, string> = {
   bakery: "bakery pastry",
   coworking: "coworking workspace"
 };
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  options: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<T | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal
+    });
+
+    if (!response.ok) return null;
+
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
 function normalizeText(input: string | undefined): string {
   return (input ?? "")
@@ -228,21 +253,20 @@ async function fetchOverpassPlaces({
   contact?: string;
 }): Promise<Place[]> {
   const query = buildOverpassQuery(parsed.category, radiusMeters, center);
-
-  const response = await fetch(OVERPASS_API, {
-    method: "POST",
-    headers: {
-      "Content-Type": "text/plain",
-      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+  const payload = await fetchJsonWithTimeout<{ elements?: OSMElement[] }>(
+    OVERPASS_API,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/plain",
+        "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+      },
+      body: query
     },
-    body: query
-  });
+    15000
+  );
 
-  if (!response.ok) {
-    return [];
-  }
-
-  const payload = (await response.json()) as { elements?: OSMElement[] };
+  if (!payload) return [];
 
   return (payload.elements ?? [])
     .map((element) => toOverpassPlace(element, center))
@@ -261,18 +285,16 @@ async function fetchNominatimPlaces({
   contact?: string;
 }): Promise<Place[]> {
   const params = buildNominatimParams({ parsed, center, radiusMeters });
-
-  const response = await fetch(`${NOMINATIM_SEARCH_API}?${params.toString()}`, {
-    headers: {
-      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+  const payload = await fetchJsonWithTimeout<NominatimPlace[]>(
+    `${NOMINATIM_SEARCH_API}?${params.toString()}`,
+    {
+      headers: {
+        "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+      }
     }
-  });
+  );
 
-  if (!response.ok) {
-    return [];
-  }
-
-  const payload = (await response.json()) as NominatimPlace[];
+  if (!payload) return [];
 
   return payload
     .map((item) => toNominatimPlace(item, center))
@@ -286,15 +308,15 @@ export async function geocodeLocation(locationText: string, contact?: string): P
     limit: "1"
   });
 
-  const response = await fetch(`${NOMINATIM_SEARCH_API}?${params.toString()}`, {
-    headers: {
-      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+  const payload = await fetchJsonWithTimeout<Array<{ lat: string; lon: string }>>(
+    `${NOMINATIM_SEARCH_API}?${params.toString()}`,
+    {
+      headers: {
+        "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+      }
     }
-  });
-
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as Array<{ lat: string; lon: string }>;
+  );
+  if (!payload) return null;
   const first = payload[0];
 
   if (!first) return null;
@@ -316,12 +338,20 @@ export async function findPlacesByPrompt({
   radiusMeters: number;
   contact?: string;
 }): Promise<Place[]> {
-  const [overpassPlaces, nominatimPlaces] = await Promise.all([
+  const results = await Promise.allSettled([
     fetchOverpassPlaces({ center, parsed, radiusMeters, contact }),
     fetchNominatimPlaces({ center, parsed, radiusMeters, contact })
   ]);
 
-  const merged = dedupePlaces([...overpassPlaces, ...nominatimPlaces]);
+  const placesFromProviders = results
+    .filter((result): result is PromiseFulfilledResult<Place[]> => result.status === "fulfilled")
+    .flatMap((result) => result.value);
+
+  if (placesFromProviders.length === 0) {
+    throw new Error("Failed to retrieve places from upstream providers.");
+  }
+
+  const merged = dedupePlaces(placesFromProviders);
 
   return merged
     .sort((a, b) => {
