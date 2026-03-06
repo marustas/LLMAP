@@ -12,6 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSearchStore } from "@/stores/useSearchStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,10 +24,27 @@ const FALLBACK_CENTER = {
   longitude: 25.2797
 };
 
+const RADIUS_OPTIONS = [
+  { label: "1.5 km", meters: 1500 },
+  { label: "3 km", meters: 3000 },
+  { label: "4.5 km", meters: 4500 },
+  { label: "8 km", meters: 8000 }
+];
+
 function formatDistance(distanceMeters: number | undefined): string {
   if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
   if (distanceMeters < 1000) return `${Math.round(distanceMeters)} m`;
   return `${(distanceMeters / 1000).toFixed(1)} km`;
+}
+
+function isSamePayload(a: PromptSearchRequest | null, b: PromptSearchRequest): boolean {
+  if (!a) return false;
+  return (
+    a.prompt === b.prompt &&
+    a.latitude === b.latitude &&
+    a.longitude === b.longitude &&
+    a.radiusMeters === b.radiusMeters
+  );
 }
 
 export default function HomeScreen() {
@@ -34,7 +52,9 @@ export default function HomeScreen() {
   const location = useDeviceLocation();
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [radiusMeters, setRadiusMeters] = useState(4500);
   const searchQuery = usePromptSearch(requestPayload);
+  const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
   const places = searchQuery.data?.places ?? [];
 
   const center = useMemo(() => {
@@ -78,26 +98,33 @@ export default function HomeScreen() {
     [center.longitude, center.latitude, selectedPlace]
   );
 
-  async function onSearch() {
-    const cleanPrompt = prompt.trim();
-    if (!cleanPrompt) return;
+  function buildPayload(promptValue: string): PromptSearchRequest | null {
+    const cleanPrompt = promptValue.trim();
+    if (cleanPrompt.length < 3) return null;
 
-    pushRecentPrompt(cleanPrompt);
-
-    const payload: PromptSearchRequest = {
+    return {
       prompt: cleanPrompt,
       latitude: location.latitude,
       longitude: location.longitude,
-      radiusMeters: 4500
+      radiusMeters
     };
+  }
 
-    if (
-      requestPayload &&
-      requestPayload.prompt === payload.prompt &&
-      requestPayload.latitude === payload.latitude &&
-      requestPayload.longitude === payload.longitude &&
-      requestPayload.radiusMeters === payload.radiusMeters
-    ) {
+  useEffect(() => {
+    const payload = buildPayload(debouncedPrompt);
+    if (!payload) return;
+
+    setSelectedPlaceId(null);
+    setRequestPayload((current) => (isSamePayload(current, payload) ? current : payload));
+  }, [debouncedPrompt, radiusMeters, location.latitude, location.longitude]);
+
+  async function onSearch() {
+    const payload = buildPayload(prompt);
+    if (!payload) return;
+
+    pushRecentPrompt(payload.prompt);
+
+    if (isSamePayload(requestPayload, payload)) {
       await searchQuery.refetch();
       return;
     }
@@ -126,17 +153,42 @@ export default function HomeScreen() {
         <Card className="mb-4 p-3">
           <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
           <View className="mt-3 flex-row gap-2">
+            {RADIUS_OPTIONS.map((option) => (
+              <Pressable
+                key={option.meters}
+                onPress={() => setRadiusMeters(option.meters)}
+                className={cn(
+                  "rounded-full border px-3 py-1.5",
+                  radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
+                )}
+              >
+                <Text
+                  className={cn(
+                    "text-xs font-medium",
+                    radiusMeters === option.meters ? "text-accent" : "text-muted"
+                  )}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <View className="mt-3 flex-row gap-2">
             <Button
               className="flex-1"
               label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
               onPress={onSearch}
-              disabled={searchQuery.isFetching}
+              disabled={searchQuery.isFetching || prompt.trim().length < 3}
             />
             <Button
               className="px-4"
               label="Clear"
               variant="secondary"
-              onPress={() => setPrompt("")}
+              onPress={() => {
+                setPrompt("");
+                setSelectedPlaceId(null);
+                setRequestPayload(null);
+              }}
             />
           </View>
         </Card>
@@ -229,9 +281,16 @@ export default function HomeScreen() {
             </Text>
           ) : null}
 
+          {!searchQuery.isFetching && searchQuery.isFetched && !searchQuery.error && places.length === 0 ? (
+            <Text className="text-sm text-muted">
+              No places found. Try another prompt or increase the radius.
+            </Text>
+          ) : null}
+
           {searchQuery.data ? (
             <Text className="text-sm text-muted">
-              {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery}
+              {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery} within{" "}
+              {formatDistance(radiusMeters)}
             </Text>
           ) : location.error ? (
             <Text className="text-sm text-muted">{location.error} Include a city in prompt to search anyway.</Text>
