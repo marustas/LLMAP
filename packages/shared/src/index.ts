@@ -6,9 +6,10 @@ export const placeSchema = z.object({
   category: z.string(),
   latitude: z.number(),
   longitude: z.number(),
+  distanceMeters: z.number().nonnegative().optional(),
   address: z.string().optional(),
   website: z.string().optional(),
-  source: z.literal("osm")
+  source: z.enum(["osm", "nominatim"])
 });
 
 export const promptSearchRequestSchema = z.object({

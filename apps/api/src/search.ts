@@ -1,5 +1,5 @@
 import { type PromptSearchResponse } from "@llmap/shared";
-import { findPlacesWithOverpass, geocodeLocation } from "./osm";
+import { findPlacesByPrompt, geocodeLocation } from "./osm";
 import { parsePrompt } from "./prompt";
 
 export async function searchByPrompt({
@@ -34,7 +34,7 @@ export async function searchByPrompt({
     throw new Error("Location is required: send either coordinates or include a location in prompt.");
   }
 
-  const places = await findPlacesWithOverpass({
+  const places = await findPlacesByPrompt({
     center,
     parsed,
     radiusMeters,

@@ -1,5 +1,6 @@
 import { cors } from "hono/cors";
 import { Hono } from "hono";
+import { serve } from "@hono/node-server";
 import {
   promptSearchRequestSchema,
   promptSearchResponseSchema
@@ -42,11 +43,8 @@ app.post("/search", async (c) => {
 
 const port = Number(process.env.PORT ?? 8787);
 
-if (import.meta.main) {
-  Bun.serve({
-    port,
-    fetch: app.fetch
-  });
+if ((import.meta as ImportMeta & { main?: boolean }).main) {
+  serve({ fetch: app.fetch, port });
 
   console.log(`LLMAP API running at http://localhost:${port}`);
 }

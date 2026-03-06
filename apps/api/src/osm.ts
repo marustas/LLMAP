@@ -15,43 +15,72 @@ type OSMElement = {
   tags?: Record<string, string>;
 };
 
+type NominatimPlace = {
+  place_id: number;
+  lat: string;
+  lon: string;
+  display_name: string;
+  name?: string;
+  type?: string;
+  class?: string;
+  category?: string;
+  extratags?: Record<string, string>;
+};
+
 const OVERPASS_API = "https://overpass-api.de/api/interpreter";
-const NOMINATIM_API = "https://nominatim.openstreetmap.org/search";
-
-function toPlace(element: OSMElement): Place | null {
-  const lat = element.lat ?? element.center?.lat;
-  const lon = element.lon ?? element.center?.lon;
-
-  if (lat == null || lon == null) return null;
-
-  const tags = element.tags ?? {};
-
-  return {
-    id: `${element.type}-${element.id}`,
-    name: tags.name ?? "Unnamed place",
-    category: tags.amenity ?? tags.shop ?? "place",
-    latitude: lat,
-    longitude: lon,
-    address: tags["addr:full"] ?? tags["addr:street"],
-    website: tags.website,
-    source: "osm"
-  };
-}
-
-function scorePlace(place: Place, parsed: ParsedPrompt): number {
-  const searchable = `${place.name} ${place.category} ${place.address ?? ""}`.toLowerCase();
-  return parsed.queryTerms.reduce((score, term) => score + (searchable.includes(term) ? 2 : 0), 0);
-}
+const NOMINATIM_SEARCH_API = "https://nominatim.openstreetmap.org/search";
 
 const CATEGORY_TAG_FILTERS: Record<string, string[]> = {
-  cafe: ['["amenity"="cafe"]'],
-  restaurant: ['["amenity"="restaurant"]'],
+  cafe: ['["amenity"="cafe"]', '["amenity"="coffee_shop"]'],
+  restaurant: ['["amenity"="restaurant"]', '["amenity"="fast_food"]'],
   bar: ['["amenity"="bar"]', '["amenity"="pub"]'],
   bakery: ['["shop"="bakery"]', '["amenity"="cafe"]'],
   coworking: ['["office"="coworking"]', '["amenity"="coworking"]']
 };
 
-function buildOverpassQuery(category: string, radiusMeters: number, center: Coordinates) {
+const CATEGORY_TEXT_HINT: Record<string, string> = {
+  cafe: "cafe coffee",
+  restaurant: "restaurant food",
+  bar: "bar pub",
+  bakery: "bakery pastry",
+  coworking: "coworking workspace"
+};
+
+function normalizeText(input: string | undefined): string {
+  return (input ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\d\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function haversineDistanceMeters(a: Coordinates, b: Coordinates): number {
+  const earthRadiusMeters = 6371000;
+  const toRadians = (value: number) => (value * Math.PI) / 180;
+
+  const dLat = toRadians(b.latitude - a.latitude);
+  const dLon = toRadians(b.longitude - a.longitude);
+
+  const lat1 = toRadians(a.latitude);
+  const lat2 = toRadians(b.latitude);
+
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+  return 2 * earthRadiusMeters * Math.asin(Math.sqrt(h));
+}
+
+function termScore(text: string, terms: string[]): number {
+  if (!terms.length) return 0;
+
+  return terms.reduce((score, term) => {
+    if (text.includes(term)) return score + 5;
+    return score;
+  }, 0);
+}
+
+function buildOverpassQuery(category: string, radiusMeters: number, center: Coordinates): string {
   const filters = CATEGORY_TAG_FILTERS[category] ?? ['["amenity"="cafe"]'];
   const selectors = filters
     .map(
@@ -66,37 +95,128 @@ function buildOverpassQuery(category: string, radiusMeters: number, center: Coor
 (
 ${selectors}
 );
-out center tags 60;
-  `.trim();
+out center tags 120;
+`.trim();
 }
 
-export async function geocodeLocation(locationText: string, contact?: string): Promise<Coordinates | null> {
-  const params = new URLSearchParams({
-    q: locationText,
-    format: "jsonv2",
-    limit: "1"
-  });
+function toOverpassPlace(element: OSMElement, center: Coordinates): Place | null {
+  const latitude = element.lat ?? element.center?.lat;
+  const longitude = element.lon ?? element.center?.lon;
 
-  const response = await fetch(`${NOMINATIM_API}?${params.toString()}`, {
-    headers: {
-      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
-    }
-  });
+  if (latitude == null || longitude == null) return null;
 
-  if (!response.ok) return null;
-
-  const payload = (await response.json()) as Array<{ lat: string; lon: string }>;
-  const first = payload[0];
-
-  if (!first) return null;
+  const tags = element.tags ?? {};
 
   return {
-    latitude: Number(first.lat),
-    longitude: Number(first.lon)
+    id: `osm-${element.type}-${element.id}`,
+    name: tags.name ?? "Unnamed place",
+    category: tags.amenity ?? tags.shop ?? tags.office ?? "place",
+    latitude,
+    longitude,
+    distanceMeters: haversineDistanceMeters(center, { latitude, longitude }),
+    address: tags["addr:full"] ?? tags["addr:street"] ?? tags["addr:city"],
+    website: tags.website,
+    source: "osm"
   };
 }
 
-export async function findPlacesWithOverpass({
+function toNominatimPlace(item: NominatimPlace, center: Coordinates): Place | null {
+  const latitude = Number(item.lat);
+  const longitude = Number(item.lon);
+
+  if (Number.isNaN(latitude) || Number.isNaN(longitude)) return null;
+
+  const category = item.type ?? item.category ?? item.class ?? "place";
+
+  return {
+    id: `nominatim-${item.place_id}`,
+    name: item.name?.trim() || item.display_name.split(",")[0]?.trim() || "Unnamed place",
+    category,
+    latitude,
+    longitude,
+    distanceMeters: haversineDistanceMeters(center, { latitude, longitude }),
+    address: item.display_name,
+    website: item.extratags?.website,
+    source: "nominatim"
+  };
+}
+
+function dedupePlaces(places: Place[]): Place[] {
+  const unique: Place[] = [];
+
+  for (const place of places) {
+    const normalizedName = normalizeText(place.name);
+
+    const existingIndex = unique.findIndex((item) => {
+      const sameName = normalizeText(item.name) === normalizedName;
+      if (!sameName) return false;
+
+      const distance = haversineDistanceMeters(
+        { latitude: item.latitude, longitude: item.longitude },
+        { latitude: place.latitude, longitude: place.longitude }
+      );
+
+      return distance < 120;
+    });
+
+    if (existingIndex === -1) {
+      unique.push(place);
+      continue;
+    }
+
+    const existing = unique[existingIndex];
+    const existingDistance = existing.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+    const currentDistance = place.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+
+    if (currentDistance < existingDistance) {
+      unique[existingIndex] = place;
+    }
+  }
+
+  return unique;
+}
+
+function relevanceScore(place: Place, parsed: ParsedPrompt): number {
+  const searchBlob = normalizeText(`${place.name} ${place.category} ${place.address ?? ""}`);
+  const byTerm = termScore(searchBlob, parsed.queryTerms);
+  const categoryBonus = searchBlob.includes(parsed.category) ? 8 : 0;
+  const sourceBonus = place.source === "osm" ? 3 : 0;
+  const distancePenalty = Math.min((place.distanceMeters ?? 0) / 850, 12);
+
+  return byTerm + categoryBonus + sourceBonus - distancePenalty;
+}
+
+function buildNominatimParams({
+  parsed,
+  center,
+  radiusMeters
+}: {
+  parsed: ParsedPrompt;
+  center: Coordinates;
+  radiusMeters: number;
+}): URLSearchParams {
+  const latDelta = radiusMeters / 111320;
+  const lonDelta = radiusMeters / (111320 * Math.max(Math.cos((center.latitude * Math.PI) / 180), 0.2));
+
+  const left = center.longitude - lonDelta;
+  const right = center.longitude + lonDelta;
+  const top = center.latitude + latDelta;
+  const bottom = center.latitude - latDelta;
+
+  const q = `${parsed.rawPrompt} ${CATEGORY_TEXT_HINT[parsed.category] ?? parsed.category}`.trim();
+
+  return new URLSearchParams({
+    q,
+    format: "jsonv2",
+    limit: "40",
+    addressdetails: "1",
+    extratags: "1",
+    bounded: "1",
+    viewbox: `${left},${top},${right},${bottom}`
+  });
+}
+
+async function fetchOverpassPlaces({
   center,
   parsed,
   radiusMeters,
@@ -119,19 +239,99 @@ export async function findPlacesWithOverpass({
   });
 
   if (!response.ok) {
-    throw new Error(`Overpass request failed: ${response.status}`);
+    return [];
   }
 
   const payload = (await response.json()) as { elements?: OSMElement[] };
-  const elements = payload.elements ?? [];
 
-  const places = elements
-    .map(toPlace)
-    .filter((value): value is Place => Boolean(value))
-    .map((place) => ({ place, score: scorePlace(place, parsed) }))
-    .sort((a, b) => b.score - a.score || a.place.name.localeCompare(b.place.name))
-    .map((entry) => entry.place)
+  return (payload.elements ?? [])
+    .map((element) => toOverpassPlace(element, center))
+    .filter((value): value is Place => Boolean(value));
+}
+
+async function fetchNominatimPlaces({
+  center,
+  parsed,
+  radiusMeters,
+  contact
+}: {
+  center: Coordinates;
+  parsed: ParsedPrompt;
+  radiusMeters: number;
+  contact?: string;
+}): Promise<Place[]> {
+  const params = buildNominatimParams({ parsed, center, radiusMeters });
+
+  const response = await fetch(`${NOMINATIM_SEARCH_API}?${params.toString()}`, {
+    headers: {
+      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+    }
+  });
+
+  if (!response.ok) {
+    return [];
+  }
+
+  const payload = (await response.json()) as NominatimPlace[];
+
+  return payload
+    .map((item) => toNominatimPlace(item, center))
+    .filter((value): value is Place => Boolean(value));
+}
+
+export async function geocodeLocation(locationText: string, contact?: string): Promise<Coordinates | null> {
+  const params = new URLSearchParams({
+    q: locationText,
+    format: "jsonv2",
+    limit: "1"
+  });
+
+  const response = await fetch(`${NOMINATIM_SEARCH_API}?${params.toString()}`, {
+    headers: {
+      "User-Agent": contact ? `LLMAP/0.1 (${contact})` : "LLMAP/0.1"
+    }
+  });
+
+  if (!response.ok) return null;
+
+  const payload = (await response.json()) as Array<{ lat: string; lon: string }>;
+  const first = payload[0];
+
+  if (!first) return null;
+
+  return {
+    latitude: Number(first.lat),
+    longitude: Number(first.lon)
+  };
+}
+
+export async function findPlacesByPrompt({
+  center,
+  parsed,
+  radiusMeters,
+  contact
+}: {
+  center: Coordinates;
+  parsed: ParsedPrompt;
+  radiusMeters: number;
+  contact?: string;
+}): Promise<Place[]> {
+  const [overpassPlaces, nominatimPlaces] = await Promise.all([
+    fetchOverpassPlaces({ center, parsed, radiusMeters, contact }),
+    fetchNominatimPlaces({ center, parsed, radiusMeters, contact })
+  ]);
+
+  const merged = dedupePlaces([...overpassPlaces, ...nominatimPlaces]);
+
+  return merged
+    .sort((a, b) => {
+      const scoreDelta = relevanceScore(b, parsed) - relevanceScore(a, parsed);
+      if (scoreDelta !== 0) return scoreDelta;
+
+      const distanceDelta = (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0);
+      if (distanceDelta !== 0) return distanceDelta;
+
+      return a.name.localeCompare(b.name);
+    })
     .slice(0, 40);
-
-  return places;
 }

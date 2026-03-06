@@ -10,9 +10,28 @@ export type ParsedPrompt = {
   category: keyof typeof CATEGORY_KEYWORDS;
   locationHint?: string;
   queryTerms: string[];
+  rawPrompt: string;
 };
 
 const LOCATION_PATTERN = /\b(?:in|near|around)\s+([\p{L}\d\s,'-]{2,})$/iu;
+const STOPWORDS = new Set([
+  "nearby",
+  "cool",
+  "best",
+  "good",
+  "with",
+  "near",
+  "around",
+  "find",
+  "place",
+  "places",
+  "open",
+  "now",
+  "top",
+  "very",
+  "the",
+  "and"
+]);
 
 export function parsePrompt(rawPrompt: string): ParsedPrompt {
   const prompt = rawPrompt.trim();
@@ -35,15 +54,12 @@ export function parsePrompt(rawPrompt: string): ParsedPrompt {
     .replace(/[^\p{L}\d\s]/gu, " ")
     .split(/\s+/)
     .filter((term) => term.length > 2)
-    .filter((term) =>
-      !["nearby", "cool", "best", "good", "with", "near", "around", "find", "place", "places"].includes(
-        term
-      )
-    );
+    .filter((term) => !STOPWORDS.has(term));
 
   return {
     category: matchedCategory,
     locationHint,
-    queryTerms
+    queryTerms,
+    rawPrompt: prompt
   };
 }
