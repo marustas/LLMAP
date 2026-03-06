@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -17,6 +20,7 @@ import { useSearchStore } from "@/stores/useSearchStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { PlaceDetailsCard } from "@/components/place-details-card";
 import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
@@ -45,6 +49,31 @@ function isSamePayload(a: PromptSearchRequest | null, b: PromptSearchRequest): b
     a.longitude === b.longitude &&
     a.radiusMeters === b.radiusMeters
   );
+}
+
+function normalizeWebsiteUrl(rawWebsite: string | undefined): string | null {
+  if (!rawWebsite) return null;
+  const trimmed = rawWebsite.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+
+  return `https://${trimmed}`;
+}
+
+function buildDirectionsUrl(latitude: number, longitude: number, name: string): string {
+  const encodedName = encodeURIComponent(name);
+  if (Platform.OS === "ios") {
+    return `http://maps.apple.com/?daddr=${latitude},${longitude}&q=${encodedName}`;
+  }
+
+  if (Platform.OS === "android") {
+    return `geo:0,0?q=${latitude},${longitude}(${encodedName})`;
+  }
+
+  return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 }
 
 export default function HomeScreen() {
@@ -131,6 +160,38 @@ export default function HomeScreen() {
 
     setSelectedPlaceId(null);
     setRequestPayload(payload);
+  }
+
+  async function openExternalUrl(url: string, fallbackMessage: string) {
+    try {
+      const canOpen = await Linking.canOpenURL(url);
+      if (!canOpen) {
+        Alert.alert("Cannot open link", fallbackMessage);
+        return;
+      }
+
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert("Cannot open link", fallbackMessage);
+    }
+  }
+
+  async function onDirectionsPress() {
+    if (!selectedPlace) return;
+    const url = buildDirectionsUrl(selectedPlace.latitude, selectedPlace.longitude, selectedPlace.name);
+    await openExternalUrl(url, "No maps app was available for this device.");
+  }
+
+  async function onWebsitePress() {
+    if (!selectedPlace) return;
+    const url = normalizeWebsiteUrl(selectedPlace.website);
+
+    if (!url) {
+      Alert.alert("No website", "This place does not have a website listed.");
+      return;
+    }
+
+    await openExternalUrl(url, "Could not open the website link.");
   }
 
   return (
@@ -232,11 +293,20 @@ export default function HomeScreen() {
           </MapLibreGL.MapView>
         </Card>
 
+        {selectedPlace ? (
+          <PlaceDetailsCard
+            place={selectedPlace}
+            onPressDirections={onDirectionsPress}
+            onPressWebsite={onWebsitePress}
+            websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
+          />
+        ) : null}
+
         {places.length ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            className="mt-3"
+            className="mt-2"
             contentContainerStyle={{ gap: 10, paddingRight: 2 }}
           >
             {places.slice(0, 15).map((place) => (
