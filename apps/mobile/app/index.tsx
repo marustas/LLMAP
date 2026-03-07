@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PlaceDetailsCard } from "@/components/place-details-card";
 import { MapMarkerDot } from "@/components/map-marker-dot";
+import { MapToolbar } from "@/components/map-toolbar";
 import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
@@ -47,6 +48,12 @@ const SORT_OPTIONS = [
 const VIEW_MODE_OPTIONS = [
   { label: "Map", value: "map" },
   { label: "List", value: "list" }
+] as const;
+
+const MAP_STYLES = [
+  { label: "Classic", style: "https://demotiles.maplibre.org/style.json" },
+  { label: "Voyager", style: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json" },
+  { label: "Dark", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json" }
 ] as const;
 
 type SortMode = (typeof SORT_OPTIONS)[number]["value"];
@@ -103,6 +110,8 @@ export default function HomeScreen() {
   const [radiusMeters, setRadiusMeters] = useState(4500);
   const [sortMode, setSortMode] = useState<SortMode>("smart");
   const [viewMode, setViewMode] = useState<ViewMode>("map");
+  const [mapStyleIndex, setMapStyleIndex] = useState(0);
+  const [preferMapCenter, setPreferMapCenter] = useState(false);
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
@@ -139,8 +148,11 @@ export default function HomeScreen() {
   }, [location.latitude, location.longitude, searchQuery.data?.center]);
 
   const selectedPlace = useMemo(
-    () => places.find((place) => place.id === selectedPlaceId) ?? places[0],
-    [places, selectedPlaceId]
+    () => {
+      if (preferMapCenter) return undefined;
+      return places.find((place) => place.id === selectedPlaceId) ?? places[0];
+    },
+    [places, preferMapCenter, selectedPlaceId]
   );
 
   useEffect(() => {
@@ -149,12 +161,14 @@ export default function HomeScreen() {
       return;
     }
 
+    if (preferMapCenter) return;
+
     if (selectedPlaceId && places.some((place) => place.id === selectedPlaceId)) {
       return;
     }
 
     setSelectedPlaceId(places[0].id);
-  }, [places, selectedPlaceId]);
+  }, [places, preferMapCenter, selectedPlaceId]);
 
   const cameraCenterCoordinate = useMemo(
     () =>
@@ -180,6 +194,7 @@ export default function HomeScreen() {
     const payload = buildPayload(debouncedPrompt);
     if (!payload) return;
 
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload((current) => (isSamePayload(current, payload) ? current : payload));
   }, [debouncedPrompt, radiusMeters, location.latitude, location.longitude]);
@@ -195,6 +210,7 @@ export default function HomeScreen() {
       return;
     }
 
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload(payload);
   }
@@ -233,6 +249,7 @@ export default function HomeScreen() {
 
   function onFavoriteToggle() {
     if (!selectedPlace) return;
+    setPreferMapCenter(false);
     toggleFavorite({
       id: selectedPlace.id,
       name: selectedPlace.name,
@@ -251,13 +268,25 @@ export default function HomeScreen() {
     if (!payload) return;
 
     setViewMode("map");
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload(payload);
   }
 
   function onFocusPlace(placeId: string) {
+    setPreferMapCenter(false);
     setSelectedPlaceId(placeId);
     setViewMode("map");
+  }
+
+  function onCycleMapStyle() {
+    setMapStyleIndex((current) => (current + 1) % MAP_STYLES.length);
+  }
+
+  function onRecenter() {
+    setViewMode("map");
+    setPreferMapCenter(true);
+    setSelectedPlaceId(null);
   }
 
   return (
@@ -409,7 +438,7 @@ export default function HomeScreen() {
         {viewMode === "map" ? (
           <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
             <Card className="flex-1 overflow-hidden p-0">
-              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
+              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle={MAP_STYLES[mapStyleIndex].style}>
                 <MapLibreGL.Camera
                   centerCoordinate={cameraCenterCoordinate}
                   zoomLevel={selectedPlace ? 13.6 : 12.8}
@@ -428,6 +457,11 @@ export default function HomeScreen() {
                   </MapLibreGL.PointAnnotation>
                 ))}
               </MapLibreGL.MapView>
+              <MapToolbar
+                styleLabel={MAP_STYLES[mapStyleIndex].label}
+                onCycleStyle={onCycleMapStyle}
+                onRecenter={onRecenter}
+              />
             </Card>
           </Animated.View>
         ) : (
