@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PlaceDetailsCard } from "@/components/place-details-card";
-import { MapMarkerDot } from "@/components/map-marker-dot";
 import { MapToolbar } from "@/components/map-toolbar";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -132,6 +131,29 @@ function buildPromptSuggestions(currentPrompt: string): string[] {
   ];
 }
 
+function haversineMeters(
+  from: { latitude: number; longitude: number },
+  to: { latitude: number; longitude: number }
+): number {
+  const toRadians = (value: number) => (value * Math.PI) / 180;
+  const earthRadius = 6371000;
+
+  const dLat = toRadians(to.latitude - from.latitude);
+  const dLon = toRadians(to.longitude - from.longitude);
+  const lat1 = toRadians(from.latitude);
+  const lat2 = toRadians(to.latitude);
+
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+  return 2 * earthRadius * Math.asin(Math.sqrt(h));
+}
+
+function clampRadius(meters: number): number {
+  return Math.max(300, Math.min(50000, Math.round(meters)));
+}
+
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
@@ -151,6 +173,13 @@ export default function HomeScreen() {
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [preferMapCenter, setPreferMapCenter] = useState(false);
   const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
+  const [cameraCenter, setCameraCenter] = useState<[number, number]>([
+    FALLBACK_CENTER.longitude,
+    FALLBACK_CENTER.latitude
+  ]);
+
+  const mapViewRef = useRef<MapLibreGL.MapView>(null);
+  const cameraRef = useRef<MapLibreGL.Camera>(null);
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
@@ -217,6 +246,28 @@ export default function HomeScreen() {
         ? ([selectedPlace.longitude, selectedPlace.latitude] as [number, number])
         : ([center.longitude, center.latitude] as [number, number]),
     [center.longitude, center.latitude, selectedPlace]
+  );
+
+  useEffect(() => {
+    setCameraCenter(cameraCenterCoordinate);
+  }, [cameraCenterCoordinate]);
+
+  const placesGeoJson = useMemo(
+    () => ({
+      type: "FeatureCollection",
+      features: places.map((place) => ({
+        type: "Feature",
+        geometry: {
+          type: "Point",
+          coordinates: [place.longitude, place.latitude]
+        },
+        properties: {
+          placeId: place.id,
+          name: place.name
+        }
+      }))
+    }),
+    [places]
   );
 
   function buildPayload(promptValue: string): PromptSearchRequest | null {
@@ -372,6 +423,94 @@ export default function HomeScreen() {
     setSelectedPlaceId(null);
   }
 
+  function onMapCameraChanged(event: {
+    properties?: {
+      center?: [number, number];
+    };
+  }) {
+    const centerFromMap = event.properties?.center;
+    if (!centerFromMap || centerFromMap.length !== 2) return;
+    setCameraCenter(centerFromMap);
+  }
+
+  async function onSearchArea() {
+    if (retryAfterSec && retryAfterSec > 0) return;
+
+    const payload = buildPayload(prompt);
+    if (!payload) return;
+
+    let centerLatitude = cameraCenter[1];
+    let centerLongitude = cameraCenter[0];
+    let areaRadiusMeters = radiusMeters;
+
+    try {
+      const bounds = await (mapViewRef.current as any)?.getVisibleBounds?.();
+      if (bounds && bounds.length === 2) {
+        const first = bounds[0];
+        const second = bounds[1];
+
+        const minLat = Math.min(first[1], second[1]);
+        const maxLat = Math.max(first[1], second[1]);
+        const minLng = Math.min(first[0], second[0]);
+        const maxLng = Math.max(first[0], second[0]);
+
+        centerLatitude = (minLat + maxLat) / 2;
+        centerLongitude = (minLng + maxLng) / 2;
+        areaRadiusMeters = clampRadius(
+          haversineMeters(
+            { latitude: centerLatitude, longitude: centerLongitude },
+            { latitude: maxLat, longitude: maxLng }
+          )
+        );
+      }
+    } catch {
+      // Bounds are optional; fallback to current camera center and selected radius.
+    }
+
+    const searchPayload: PromptSearchRequest = {
+      ...payload,
+      latitude: centerLatitude,
+      longitude: centerLongitude,
+      radiusMeters: areaRadiusMeters
+    };
+
+    setPreferMapCenter(true);
+    setSelectedPlaceId(null);
+    setRequestPayload(searchPayload);
+  }
+
+  function onMapSourcePress(event: {
+    features?: Array<{
+      geometry?: { coordinates?: [number, number] };
+      properties?: Record<string, unknown>;
+    }>;
+  }) {
+    const pressedFeature = event.features?.[0];
+    if (!pressedFeature) return;
+
+    const properties = pressedFeature.properties ?? {};
+    const coordinates = pressedFeature.geometry?.coordinates;
+    if (!coordinates) return;
+
+    const isCluster = Boolean(properties.cluster);
+    if (isCluster) {
+      cameraRef.current?.setCamera({
+        centerCoordinate: coordinates,
+        zoomLevel: 14,
+        animationDuration: 350
+      });
+      setPreferMapCenter(true);
+      setSelectedPlaceId(null);
+      return;
+    }
+
+    const placeId = properties.placeId;
+    if (typeof placeId === "string") {
+      setPreferMapCenter(false);
+      setSelectedPlaceId(placeId);
+    }
+  }
+
   return (
     <SafeAreaView className="flex-1 bg-background">
       <LinearGradient
@@ -521,29 +660,84 @@ export default function HomeScreen() {
         {viewMode === "map" ? (
           <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
             <Card className="flex-1 overflow-hidden p-0">
-              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle={activeMapStyle.style}>
+              <MapLibreGL.MapView
+                ref={mapViewRef}
+                style={{ flex: 1 }}
+                mapStyle={activeMapStyle.style}
+                onCameraChanged={onMapCameraChanged}
+              >
                 <MapLibreGL.Camera
+                  ref={cameraRef}
                   centerCoordinate={cameraCenterCoordinate}
                   zoomLevel={selectedPlace ? 13.6 : 12.8}
                   animationDuration={600}
                   animationMode="flyTo"
                 />
-                {places.map((place) => (
-                  <MapLibreGL.PointAnnotation
-                    key={place.id}
-                    id={place.id}
-                    coordinate={[place.longitude, place.latitude]}
-                    title={place.name}
-                    onSelected={() => setSelectedPlaceId(place.id)}
-                  >
-                    <MapMarkerDot selected={selectedPlace?.id === place.id} />
-                  </MapLibreGL.PointAnnotation>
-                ))}
+                <MapLibreGL.ShapeSource
+                  id="places-source"
+                  shape={placesGeoJson as never}
+                  cluster
+                  clusterRadius={50}
+                  clusterMaxZoomLevel={14}
+                  onPress={onMapSourcePress}
+                >
+                  <MapLibreGL.CircleLayer
+                    id="cluster-layer"
+                    filter={["has", "point_count"]}
+                    style={{
+                      circleColor: "#1B2A40",
+                      circleOpacity: 0.92,
+                      circleStrokeWidth: 2,
+                      circleStrokeColor: "#0ACF83",
+                      circleRadius: [
+                        "step",
+                        ["get", "point_count"],
+                        18,
+                        10,
+                        22,
+                        30,
+                        26
+                      ]
+                    }}
+                  />
+                  <MapLibreGL.SymbolLayer
+                    id="cluster-count-layer"
+                    filter={["has", "point_count"]}
+                    style={{
+                      textField: ["get", "point_count_abbreviated"],
+                      textColor: "#ffffff",
+                      textSize: 12,
+                      textAllowOverlap: true
+                    }}
+                  />
+                  <MapLibreGL.CircleLayer
+                    id="place-point-layer"
+                    filter={["!", ["has", "point_count"]]}
+                    style={{
+                      circleColor: [
+                        "case",
+                        ["==", ["get", "placeId"], selectedPlace?.id ?? ""],
+                        "#FFD166",
+                        "#0ACF83"
+                      ],
+                      circleRadius: [
+                        "case",
+                        ["==", ["get", "placeId"], selectedPlace?.id ?? ""],
+                        7,
+                        5
+                      ],
+                      circleStrokeWidth: 2,
+                      circleStrokeColor: "#ffffff"
+                    }}
+                  />
+                </MapLibreGL.ShapeSource>
               </MapLibreGL.MapView>
               <MapToolbar
                 styleLabel={activeMapStyle.label}
                 onCycleStyle={onCycleMapStyle}
                 onRecenter={onRecenter}
+                onSearchArea={onSearchArea}
+                searchAreaDisabled={searchQuery.isFetching || prompt.trim().length < 3 || Boolean(retryAfterSec)}
               />
             </Card>
           </Animated.View>
