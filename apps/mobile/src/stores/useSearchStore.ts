@@ -12,7 +12,7 @@ type SearchStore = {
 const DEFAULT_RECENT_PROMPTS = [
   "Cool cafes nearby",
   "Cafes with Raf coffee in Vilnius",
-  "Coworking spaces near me"
+  "Coworking spaces near me",
 ];
 
 export const useSearchStore = create<SearchStore>()(
@@ -25,16 +25,18 @@ export const useSearchStore = create<SearchStore>()(
         set((state) => ({
           recentPrompts: [
             prompt,
-            ...state.recentPrompts.filter((value) => value.toLowerCase() !== prompt.toLowerCase())
-          ].slice(0, 8)
-        }))
+            ...state.recentPrompts.filter(
+              (value) => value.toLowerCase() !== prompt.toLowerCase(),
+            ),
+          ].slice(0, 8),
+        })),
     }),
     {
       name: "llmap-search",
       storage: createJSONStorage(() => AsyncStorage),
       partialize: (state) => ({
-        recentPrompts: state.recentPrompts
-      })
-    }
-  )
+        recentPrompts: state.recentPrompts,
+      }),
+    },
+  ),
 );
