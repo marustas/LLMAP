@@ -12,6 +12,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Animated, { FadeInDown, FadeInUp, LinearTransition } from "react-native-reanimated";
 import type { PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
@@ -22,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PlaceDetailsCard } from "@/components/place-details-card";
+import { MapMarkerDot } from "@/components/map-marker-dot";
 import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
@@ -229,14 +231,15 @@ export default function HomeScreen() {
       />
 
       <View className="flex-1 px-4 pt-2">
-        <View className="mb-4">
+        <Animated.View entering={FadeInUp.duration(500)} className="mb-4">
           <Text className="text-3xl font-bold text-white">Prompt your next spot</Text>
           <Text className="mt-1 text-sm text-muted">
             Type naturally: "Cool cafes nearby" or "Raf coffee in Vilnius".
           </Text>
-        </View>
+        </Animated.View>
 
-        <Card className="mb-4 p-3">
+        <Animated.View entering={FadeInUp.duration(550).delay(80)}>
+          <Card className="mb-4 p-3">
           <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
           <View className="mt-3 flex-row gap-2">
             {RADIUS_OPTIONS.map((option) => (
@@ -277,9 +280,11 @@ export default function HomeScreen() {
               }}
             />
           </View>
-        </Card>
+          </Card>
+        </Animated.View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3" contentContainerStyle={{ gap: 8 }}>
+        <Animated.View entering={FadeInDown.duration(450).delay(120)}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3" contentContainerStyle={{ gap: 8 }}>
           {recentPrompts.map((item) => (
             <Pressable
               key={item}
@@ -289,10 +294,12 @@ export default function HomeScreen() {
               <Text className="text-xs text-white">{item}</Text>
             </Pressable>
           ))}
-        </ScrollView>
+          </ScrollView>
+        </Animated.View>
 
         {favorites.length ? (
-          <ScrollView
+          <Animated.ScrollView
+            entering={FadeInDown.duration(450).delay(160)}
             horizontal
             showsHorizontalScrollIndicator={false}
             className="mb-3"
@@ -307,11 +314,12 @@ export default function HomeScreen() {
                 <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </Animated.ScrollView>
         ) : null}
 
-        <Card className="flex-1 overflow-hidden p-0">
-          <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
+        <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
+          <Card className="flex-1 overflow-hidden p-0">
+            <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
             <MapLibreGL.Camera
               centerCoordinate={cameraCenterCoordinate}
               zoomLevel={selectedPlace ? 13.6 : 12.8}
@@ -326,30 +334,33 @@ export default function HomeScreen() {
                 title={place.name}
                 onSelected={() => setSelectedPlaceId(place.id)}
               >
-                <View
-                  className={cn(
-                    "rounded-full border-2 border-white",
-                    selectedPlace?.id === place.id ? "h-4 w-4 bg-[#FFD166]" : "h-3.5 w-3.5 bg-accent"
-                  )}
-                />
+                <MapMarkerDot selected={selectedPlace?.id === place.id} />
               </MapLibreGL.PointAnnotation>
             ))}
-          </MapLibreGL.MapView>
-        </Card>
+            </MapLibreGL.MapView>
+          </Card>
+        </Animated.View>
 
         {selectedPlace ? (
-          <PlaceDetailsCard
-            place={selectedPlace}
-            onPressDirections={onDirectionsPress}
-            onPressWebsite={onWebsitePress}
-            onToggleFavorite={onFavoriteToggle}
-            isFavorite={isFavorite(selectedPlace.id)}
-            websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
-          />
+          <Animated.View
+            entering={FadeInDown.duration(350)}
+            layout={LinearTransition.springify().stiffness(180)}
+          >
+            <PlaceDetailsCard
+              place={selectedPlace}
+              onPressDirections={onDirectionsPress}
+              onPressWebsite={onWebsitePress}
+              onToggleFavorite={onFavoriteToggle}
+              isFavorite={isFavorite(selectedPlace.id)}
+              websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
+            />
+          </Animated.View>
         ) : null}
 
         {places.length ? (
-          <ScrollView
+          <Animated.ScrollView
+            entering={FadeInDown.duration(300)}
+            layout={LinearTransition.springify().stiffness(180)}
             horizontal
             showsHorizontalScrollIndicator={false}
             className="mt-2"
@@ -380,7 +391,7 @@ export default function HomeScreen() {
                 </View>
               </Pressable>
             ))}
-          </ScrollView>
+          </Animated.ScrollView>
         ) : null}
 
         <View className="mt-3 mb-2">
