@@ -349,14 +349,18 @@ export default function HomeScreen() {
             className="mb-3"
             contentContainerStyle={{ gap: 8 }}
           >
-            {favorites.slice(0, 10).map((favorite) => (
-              <Pressable
+            {favorites.slice(0, 10).map((favorite, index) => (
+              <Animated.View
                 key={favorite.id}
-                className="rounded-full border border-accent bg-accent/20 px-4 py-2"
-                onPress={() => onFavoritePress(favorite)}
+                entering={FadeInDown.duration(260).delay(70 + index * 35)}
               >
-                <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
-              </Pressable>
+                <Pressable
+                  className="rounded-full border border-accent bg-accent/20 px-4 py-2"
+                  onPress={() => onFavoritePress(favorite)}
+                >
+                  <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
+                </Pressable>
+              </Animated.View>
             ))}
           </Animated.ScrollView>
         ) : null}
@@ -410,30 +414,34 @@ export default function HomeScreen() {
             className="mt-2"
             contentContainerStyle={{ gap: 10, paddingRight: 2 }}
           >
-            {places.slice(0, 15).map((place) => (
-              <Pressable
+            {places.slice(0, 15).map((place, index) => (
+              <Animated.View
                 key={place.id}
-                onPress={() => setSelectedPlaceId(place.id)}
-                className={cn(
-                  "w-64 rounded-2xl border bg-surface p-3",
-                  selectedPlace?.id === place.id ? "border-accent" : "border-border"
-                )}
+                entering={FadeInDown.duration(240).delay(40 + index * 28)}
               >
-                <Text className="text-sm font-semibold text-white" numberOfLines={1}>
-                  {place.name}
-                </Text>
-                <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
-                  {place.category} • {formatDistance(place.distanceMeters)}
-                </Text>
-                <Text className="mt-2 text-xs text-muted" numberOfLines={2}>
-                  {place.address ?? "No address available"}
-                </Text>
-                <View className="mt-2 self-start rounded-full border border-border px-2 py-1">
-                  <Text className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                    {place.source}
+                <Pressable
+                  onPress={() => setSelectedPlaceId(place.id)}
+                  className={cn(
+                    "w-64 rounded-2xl border bg-surface p-3",
+                    selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                  )}
+                >
+                  <Text className="text-sm font-semibold text-white" numberOfLines={1}>
+                    {place.name}
                   </Text>
-                </View>
-              </Pressable>
+                  <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
+                    {place.category} • {formatDistance(place.distanceMeters)}
+                  </Text>
+                  <Text className="mt-2 text-xs text-muted" numberOfLines={2}>
+                    {place.address ?? "No address available"}
+                  </Text>
+                  <View className="mt-2 self-start rounded-full border border-border px-2 py-1">
+                    <Text className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                      {place.source}
+                    </Text>
+                  </View>
+                </Pressable>
+              </Animated.View>
             ))}
           </Animated.ScrollView>
         ) : null}
