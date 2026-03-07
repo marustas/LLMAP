@@ -38,6 +38,14 @@ const RADIUS_OPTIONS = [
   { label: "8 km", meters: 8000 }
 ];
 
+const SORT_OPTIONS = [
+  { label: "Smart", value: "smart" },
+  { label: "Distance", value: "distance" },
+  { label: "Name", value: "name" }
+] as const;
+
+type SortMode = (typeof SORT_OPTIONS)[number]["value"];
+
 function formatDistance(distanceMeters: number | undefined): string {
   if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
   if (distanceMeters < 1000) return `${Math.round(distanceMeters)} m`;
@@ -86,9 +94,24 @@ export default function HomeScreen() {
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [radiusMeters, setRadiusMeters] = useState(4500);
+  const [sortMode, setSortMode] = useState<SortMode>("smart");
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
-  const places = searchQuery.data?.places ?? [];
+  const places = useMemo(() => {
+    const source = searchQuery.data?.places ?? [];
+    if (sortMode === "smart") return source;
+
+    const cloned = [...source];
+    if (sortMode === "distance") {
+      return cloned.sort((a, b) => {
+        const da = a.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        const db = b.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        return da - db;
+      });
+    }
+
+    return cloned.sort((a, b) => a.name.localeCompare(b.name));
+  }, [searchQuery.data?.places, sortMode]);
 
   const center = useMemo(() => {
     if (searchQuery.data?.center) {
@@ -263,6 +286,27 @@ export default function HomeScreen() {
             ))}
           </View>
           <View className="mt-3 flex-row gap-2">
+            {SORT_OPTIONS.map((option) => (
+              <Pressable
+                key={option.value}
+                onPress={() => setSortMode(option.value)}
+                className={cn(
+                  "rounded-full border px-3 py-1.5",
+                  sortMode === option.value ? "border-[#FFD166] bg-[#FFD166]/15" : "border-border bg-surface"
+                )}
+              >
+                <Text
+                  className={cn(
+                    "text-xs font-medium",
+                    sortMode === option.value ? "text-[#FFD166]" : "text-muted"
+                  )}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <View className="mt-3 flex-row gap-2">
             <Button
               className="flex-1"
               label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
@@ -417,7 +461,7 @@ export default function HomeScreen() {
           {searchQuery.data ? (
             <Text className="text-sm text-muted">
               {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery} within{" "}
-              {formatDistance(radiusMeters)}
+              {formatDistance(radiusMeters)} • sorted by {sortMode}
             </Text>
           ) : location.error ? (
             <Text className="text-sm text-muted">{location.error} Include a city in prompt to search anyway.</Text>
