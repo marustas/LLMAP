@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/index.ts",
-    "start": "bun src/index.ts",
+    "dev": "sh -c 'if command -v bun >/dev/null 2>&1; then bun --watch src/index.ts; else tsx src/index.ts; fi'",
+    "start": "sh -c 'if command -v bun >/dev/null 2>&1; then bun src/index.ts; else tsx src/index.ts; fi'",
     "typecheck": "tsc --project tsconfig.json --noEmit"
   },
   "dependencies": {

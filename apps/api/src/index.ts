@@ -69,5 +69,3 @@ if ((import.meta as ImportMeta & { main?: boolean }).main) {
 
   console.log(`LLMAP API running at http://localhost:${port}`);
 }
-
-export default app;
