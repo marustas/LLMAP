@@ -4,13 +4,13 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/cn";
 
 const buttonVariants = cva(
-  "items-center justify-center rounded-xl px-4 py-3 active:opacity-80",
+  "items-center justify-center rounded-xl border border-transparent px-4 py-3 transition-colors duration-150 active:opacity-80 focus-visible:border-accent",
   {
     variants: {
       variant: {
-        default: "bg-accent",
-        secondary: "bg-surface border border-border",
-        ghost: "bg-transparent"
+        default: "bg-accent hover:bg-[#14dfa0]",
+        secondary: "bg-surface border-border hover:border-accent/70 hover:bg-[#10263b]",
+        ghost: "bg-transparent hover:bg-surface/60"
       },
       size: {
         default: "h-11",

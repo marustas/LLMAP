@@ -10,6 +10,7 @@ type DeviceLocationState = {
 
 export function useDeviceLocation() {
   const [state, setState] = useState<DeviceLocationState>({ loading: true });
+  const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -49,7 +50,13 @@ export function useDeviceLocation() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [refreshToken]);
 
-  return state;
+  return {
+    ...state,
+    refreshLocation: () => {
+      setState((current) => ({ ...current, loading: true, error: undefined }));
+      setRefreshToken((current) => current + 1);
+    }
+  };
 }

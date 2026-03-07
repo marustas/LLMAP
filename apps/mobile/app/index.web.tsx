@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import type { Place, PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useSearchStore } from "@/stores/useSearchStore";
 import { useFavoritesStore } from "@/stores/useFavoritesStore";
 import { useUiPrefsStore } from "@/stores/useUiPrefsStore";
@@ -60,6 +61,7 @@ export default function HomeWebScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
   const { radiusMeters, sortMode, setRadiusMeters, setSortMode } = useUiPrefsStore();
+  const location = useDeviceLocation();
 
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
@@ -107,6 +109,8 @@ export default function HomeWebScreen() {
 
     return {
       prompt: cleanPrompt,
+      latitude: location.latitude,
+      longitude: location.longitude,
       radiusMeters
     };
   }
@@ -117,7 +121,7 @@ export default function HomeWebScreen() {
 
     setSelectedPlaceId(null);
     setRequestPayload((current) => (isSamePayload(current, payload) ? current : payload));
-  }, [debouncedPrompt, radiusMeters]);
+  }, [debouncedPrompt, location.latitude, location.longitude, radiusMeters]);
 
   async function onSearch() {
     const payload = buildPayload(prompt);
@@ -148,6 +152,21 @@ export default function HomeWebScreen() {
     <View className="flex-1 bg-background px-4 py-4">
       <Text className="text-3xl font-bold text-white">LLMAP Web</Text>
       <Text className="mt-1 text-sm text-muted">Prompt-first nearby place search (list mode on web).</Text>
+      <View className="mt-3 flex-row items-center gap-2">
+        {location.loading ? <ActivityIndicator color="#0ACF83" /> : null}
+        {location.latitude !== undefined && location.longitude !== undefined ? (
+          <Text className="text-xs text-accent">Location ready: nearby searches will use your current position.</Text>
+        ) : location.error ? (
+          <>
+            <Text className="text-xs text-amber-200">
+              Browser location unavailable. Include a city in your prompt, or enable location.
+            </Text>
+            <Button size="sm" variant="secondary" label="Enable Location" onPress={location.refreshLocation} />
+          </>
+        ) : (
+          <Text className="text-xs text-muted">Detecting your location for nearby results...</Text>
+        )}
+      </View>
 
       <Card className="mt-4 p-3">
         <Input value={prompt} onChangeText={setPrompt} placeholder="Try: Cafes with Raf coffee in Vilnius" />
@@ -158,8 +177,10 @@ export default function HomeWebScreen() {
               key={option.meters}
               onPress={() => setRadiusMeters(option.meters)}
               className={cn(
-                "rounded-full border px-3 py-1.5",
-                radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
+                "self-start rounded-full border px-3 py-1.5 transition-colors duration-150 focus-visible:border-accent focus-visible:outline-none",
+                radiusMeters === option.meters
+                  ? "border-accent bg-accent/20"
+                  : "border-border bg-surface hover:border-accent/70 hover:bg-[#10263b]"
               )}
             >
               <Text className={cn("text-xs font-medium", radiusMeters === option.meters ? "text-accent" : "text-muted")}>
@@ -175,8 +196,10 @@ export default function HomeWebScreen() {
               key={option.value}
               onPress={() => setSortMode(option.value)}
               className={cn(
-                "rounded-full border px-3 py-1.5",
-                sortMode === option.value ? "border-[#FFD166] bg-[#FFD166]/15" : "border-border bg-surface"
+                "self-start rounded-full border px-3 py-1.5 transition-colors duration-150 focus-visible:border-[#FFD166] focus-visible:outline-none",
+                sortMode === option.value
+                  ? "border-[#FFD166] bg-[#FFD166]/15"
+                  : "border-border bg-surface hover:border-[#FFD166]/60 hover:bg-[#2a2516]"
               )}
             >
               <Text className={cn("text-xs font-medium", sortMode === option.value ? "text-[#FFD166]" : "text-muted")}>
@@ -191,7 +214,7 @@ export default function HomeWebScreen() {
             className="flex-1"
             label={searchQuery.isFetching ? "Searching..." : "Search"}
             onPress={onSearch}
-            disabled={searchQuery.isFetching || prompt.trim().length < 3}
+            disabled={searchQuery.isFetching || prompt.trim().length < 3 || location.loading}
           />
           <Button
             className="px-4"
@@ -206,11 +229,16 @@ export default function HomeWebScreen() {
         </View>
       </Card>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-3" contentContainerStyle={{ gap: 8 }}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="mt-3"
+        contentContainerStyle={{ gap: 8, alignItems: "flex-start" }}
+      >
         {recentPrompts.map((item) => (
           <Pressable
             key={item}
-            className="rounded-full border border-border bg-surface px-4 py-2"
+            className="self-start rounded-full border border-border bg-surface px-4 py-2 transition-colors duration-150 hover:border-accent/70 hover:bg-[#10263b] focus-visible:border-accent focus-visible:outline-none"
             onPress={() => setPrompt(item)}
           >
             <Text className="text-xs text-white">{item}</Text>
@@ -219,11 +247,16 @@ export default function HomeWebScreen() {
       </ScrollView>
 
       {favorites.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-3" contentContainerStyle={{ gap: 8 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="mt-3"
+          contentContainerStyle={{ gap: 8, alignItems: "flex-start" }}
+        >
           {favorites.slice(0, 12).map((favorite) => (
             <Pressable
               key={favorite.id}
-              className="rounded-full border border-accent bg-accent/20 px-4 py-2"
+              className="self-start rounded-full border border-accent bg-accent/20 px-4 py-2 transition-colors duration-150 hover:bg-accent/30 focus-visible:bg-accent/30 focus-visible:outline-none"
               onPress={() => setPrompt(favorite.name)}
             >
               <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
@@ -239,8 +272,10 @@ export default function HomeWebScreen() {
               key={place.id}
               onPress={() => setSelectedPlaceId(place.id)}
               className={cn(
-                "rounded-xl border bg-[#0b1725] p-3",
-                selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                "rounded-xl border bg-[#0b1725] p-3 transition-colors duration-150 focus-visible:outline-none",
+                selectedPlace?.id === place.id
+                  ? "border-accent"
+                  : "border-border hover:border-accent/70 hover:bg-[#10263b] focus-visible:border-accent"
               )}
             >
               <Text className="text-sm font-semibold text-white" numberOfLines={1}>
@@ -300,6 +335,11 @@ export default function HomeWebScreen() {
         {searchQuery.error ? (
           <Text className="text-sm text-red-300">
             {searchQuery.error instanceof Error ? searchQuery.error.message : "Search failed"}
+          </Text>
+        ) : null}
+        {searchQuery.error instanceof Error && searchQuery.error.message.includes("Location is required") ? (
+          <Text className="mt-1 text-sm text-amber-200">
+            Tip: enable location for nearby prompts, or include a city like "in Vilnius".
           </Text>
         ) : null}
 
