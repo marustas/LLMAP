@@ -19,6 +19,7 @@ import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSearchStore } from "@/stores/useSearchStore";
 import { useFavoritesStore, type FavoritePlace } from "@/stores/useFavoritesStore";
+import { useUiPrefsStore } from "@/stores/useUiPrefsStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -56,9 +57,6 @@ const MAP_STYLES = [
   { label: "Voyager", style: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json" },
   { label: "Dark", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json" }
 ] as const;
-
-type SortMode = (typeof SORT_OPTIONS)[number]["value"];
-type ViewMode = (typeof VIEW_MODE_OPTIONS)[number]["value"];
 
 function formatDistance(distanceMeters: number | undefined): string {
   if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
@@ -137,20 +135,27 @@ function buildPromptSuggestions(currentPrompt: string): string[] {
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
+  const {
+    radiusMeters,
+    sortMode,
+    viewMode,
+    mapStyleIndex,
+    setRadiusMeters,
+    setSortMode,
+    setViewMode,
+    setMapStyleIndex
+  } = useUiPrefsStore();
   const location = useDeviceLocation();
 
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
-  const [radiusMeters, setRadiusMeters] = useState(4500);
-  const [sortMode, setSortMode] = useState<SortMode>("smart");
-  const [viewMode, setViewMode] = useState<ViewMode>("map");
-  const [mapStyleIndex, setMapStyleIndex] = useState(0);
   const [preferMapCenter, setPreferMapCenter] = useState(false);
   const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
   const suggestedPrompts = useMemo(() => buildPromptSuggestions(prompt), [prompt]);
+  const activeMapStyle = MAP_STYLES[mapStyleIndex % MAP_STYLES.length] ?? MAP_STYLES[0];
 
   const places = useMemo(() => {
     const source = searchQuery.data?.places ?? [];
@@ -357,7 +362,8 @@ export default function HomeScreen() {
   }
 
   function onCycleMapStyle() {
-    setMapStyleIndex((current) => (current + 1) % MAP_STYLES.length);
+    const currentIndex = mapStyleIndex % MAP_STYLES.length;
+    setMapStyleIndex((currentIndex + 1) % MAP_STYLES.length);
   }
 
   function onRecenter() {
@@ -515,7 +521,7 @@ export default function HomeScreen() {
         {viewMode === "map" ? (
           <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
             <Card className="flex-1 overflow-hidden p-0">
-              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle={MAP_STYLES[mapStyleIndex].style}>
+              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle={activeMapStyle.style}>
                 <MapLibreGL.Camera
                   centerCoordinate={cameraCenterCoordinate}
                   zoomLevel={selectedPlace ? 13.6 : 12.8}
@@ -535,7 +541,7 @@ export default function HomeScreen() {
                 ))}
               </MapLibreGL.MapView>
               <MapToolbar
-                styleLabel={MAP_STYLES[mapStyleIndex].label}
+                styleLabel={activeMapStyle.label}
                 onCycleStyle={onCycleMapStyle}
                 onRecenter={onRecenter}
               />
