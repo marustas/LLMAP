@@ -13,7 +13,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { FadeInDown, FadeInUp, LinearTransition } from "react-native-reanimated";
-import type { PromptSearchRequest } from "@llmap/shared";
+import type { Place, PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -44,7 +44,13 @@ const SORT_OPTIONS = [
   { label: "Name", value: "name" }
 ] as const;
 
+const VIEW_MODE_OPTIONS = [
+  { label: "Map", value: "map" },
+  { label: "List", value: "list" }
+] as const;
+
 type SortMode = (typeof SORT_OPTIONS)[number]["value"];
+type ViewMode = (typeof VIEW_MODE_OPTIONS)[number]["value"];
 
 function formatDistance(distanceMeters: number | undefined): string {
   if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
@@ -91,12 +97,16 @@ export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
   const location = useDeviceLocation();
+
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [radiusMeters, setRadiusMeters] = useState(4500);
   const [sortMode, setSortMode] = useState<SortMode>("smart");
+  const [viewMode, setViewMode] = useState<ViewMode>("map");
+
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
+
   const places = useMemo(() => {
     const source = searchQuery.data?.places ?? [];
     if (sortMode === "smart") return source;
@@ -104,9 +114,9 @@ export default function HomeScreen() {
     const cloned = [...source];
     if (sortMode === "distance") {
       return cloned.sort((a, b) => {
-        const da = a.distanceMeters ?? Number.MAX_SAFE_INTEGER;
-        const db = b.distanceMeters ?? Number.MAX_SAFE_INTEGER;
-        return da - db;
+        const distanceA = a.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        const distanceB = b.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        return distanceA - distanceB;
       });
     }
 
@@ -203,15 +213,15 @@ export default function HomeScreen() {
     }
   }
 
-  async function onDirectionsPress() {
-    if (!selectedPlace) return;
-    const url = buildDirectionsUrl(selectedPlace.latitude, selectedPlace.longitude, selectedPlace.name);
+  async function onDirectionsFor(place: Place | undefined) {
+    if (!place) return;
+    const url = buildDirectionsUrl(place.latitude, place.longitude, place.name);
     await openExternalUrl(url, "No maps app was available for this device.");
   }
 
-  async function onWebsitePress() {
-    if (!selectedPlace) return;
-    const url = normalizeWebsiteUrl(selectedPlace.website);
+  async function onWebsiteFor(place: Place | undefined) {
+    if (!place) return;
+    const url = normalizeWebsiteUrl(place.website);
 
     if (!url) {
       Alert.alert("No website", "This place does not have a website listed.");
@@ -240,8 +250,14 @@ export default function HomeScreen() {
     const payload = buildPayload(favorite.name);
     if (!payload) return;
 
+    setViewMode("map");
     setSelectedPlaceId(null);
     setRequestPayload(payload);
+  }
+
+  function onFocusPlace(placeId: string) {
+    setSelectedPlaceId(placeId);
+    setViewMode("map");
   }
 
   return (
@@ -263,81 +279,106 @@ export default function HomeScreen() {
 
         <Animated.View entering={FadeInUp.duration(550).delay(80)}>
           <Card className="mb-4 p-3">
-          <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
-          <View className="mt-3 flex-row gap-2">
-            {RADIUS_OPTIONS.map((option) => (
-              <Pressable
-                key={option.meters}
-                onPress={() => setRadiusMeters(option.meters)}
-                className={cn(
-                  "rounded-full border px-3 py-1.5",
-                  radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
-                )}
-              >
-                <Text
+            <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
+
+            <View className="mt-3 flex-row gap-2">
+              {RADIUS_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.meters}
+                  onPress={() => setRadiusMeters(option.meters)}
                   className={cn(
-                    "text-xs font-medium",
-                    radiusMeters === option.meters ? "text-accent" : "text-muted"
+                    "rounded-full border px-3 py-1.5",
+                    radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
                   )}
                 >
-                  {option.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <View className="mt-3 flex-row gap-2">
-            {SORT_OPTIONS.map((option) => (
-              <Pressable
-                key={option.value}
-                onPress={() => setSortMode(option.value)}
-                className={cn(
-                  "rounded-full border px-3 py-1.5",
-                  sortMode === option.value ? "border-[#FFD166] bg-[#FFD166]/15" : "border-border bg-surface"
-                )}
-              >
-                <Text
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      radiusMeters === option.meters ? "text-accent" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              {SORT_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setSortMode(option.value)}
                   className={cn(
-                    "text-xs font-medium",
-                    sortMode === option.value ? "text-[#FFD166]" : "text-muted"
+                    "rounded-full border px-3 py-1.5",
+                    sortMode === option.value ? "border-[#FFD166] bg-[#FFD166]/15" : "border-border bg-surface"
                   )}
                 >
-                  {option.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <View className="mt-3 flex-row gap-2">
-            <Button
-              className="flex-1"
-              label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
-              onPress={onSearch}
-              disabled={searchQuery.isFetching || prompt.trim().length < 3}
-            />
-            <Button
-              className="px-4"
-              label="Clear"
-              variant="secondary"
-              onPress={() => {
-                setPrompt("");
-                setSelectedPlaceId(null);
-                setRequestPayload(null);
-              }}
-            />
-          </View>
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      sortMode === option.value ? "text-[#FFD166]" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              {VIEW_MODE_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setViewMode(option.value)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5",
+                    viewMode === option.value ? "border-white bg-white/10" : "border-border bg-surface"
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      viewMode === option.value ? "text-white" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              <Button
+                className="flex-1"
+                label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
+                onPress={onSearch}
+                disabled={searchQuery.isFetching || prompt.trim().length < 3}
+              />
+              <Button
+                className="px-4"
+                label="Clear"
+                variant="secondary"
+                onPress={() => {
+                  setPrompt("");
+                  setSelectedPlaceId(null);
+                  setRequestPayload(null);
+                }}
+              />
+            </View>
           </Card>
         </Animated.View>
 
         <Animated.View entering={FadeInDown.duration(450).delay(120)}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3" contentContainerStyle={{ gap: 8 }}>
-          {recentPrompts.map((item) => (
-            <Pressable
-              key={item}
-              className="rounded-full border border-border bg-surface px-4 py-2"
-              onPress={() => setPrompt(item)}
-            >
-              <Text className="text-xs text-white">{item}</Text>
-            </Pressable>
-          ))}
+            {recentPrompts.map((item) => (
+              <Pressable
+                key={item}
+                className="rounded-full border border-border bg-surface px-4 py-2"
+                onPress={() => setPrompt(item)}
+              >
+                <Text className="text-xs text-white">{item}</Text>
+              </Pressable>
+            ))}
           </ScrollView>
         </Animated.View>
 
@@ -365,29 +406,75 @@ export default function HomeScreen() {
           </Animated.ScrollView>
         ) : null}
 
-        <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
-          <Card className="flex-1 overflow-hidden p-0">
-            <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
-            <MapLibreGL.Camera
-              centerCoordinate={cameraCenterCoordinate}
-              zoomLevel={selectedPlace ? 13.6 : 12.8}
-              animationDuration={600}
-              animationMode="flyTo"
-            />
-            {places.map((place) => (
-              <MapLibreGL.PointAnnotation
-                key={place.id}
-                id={place.id}
-                coordinate={[place.longitude, place.latitude]}
-                title={place.name}
-                onSelected={() => setSelectedPlaceId(place.id)}
-              >
-                <MapMarkerDot selected={selectedPlace?.id === place.id} />
-              </MapLibreGL.PointAnnotation>
-            ))}
-            </MapLibreGL.MapView>
-          </Card>
-        </Animated.View>
+        {viewMode === "map" ? (
+          <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
+            <Card className="flex-1 overflow-hidden p-0">
+              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
+                <MapLibreGL.Camera
+                  centerCoordinate={cameraCenterCoordinate}
+                  zoomLevel={selectedPlace ? 13.6 : 12.8}
+                  animationDuration={600}
+                  animationMode="flyTo"
+                />
+                {places.map((place) => (
+                  <MapLibreGL.PointAnnotation
+                    key={place.id}
+                    id={place.id}
+                    coordinate={[place.longitude, place.latitude]}
+                    title={place.name}
+                    onSelected={() => setSelectedPlaceId(place.id)}
+                  >
+                    <MapMarkerDot selected={selectedPlace?.id === place.id} />
+                  </MapLibreGL.PointAnnotation>
+                ))}
+              </MapLibreGL.MapView>
+            </Card>
+          </Animated.View>
+        ) : (
+          <Animated.View entering={FadeInDown.duration(350)} layout={LinearTransition.springify().stiffness(180)} className="flex-1">
+            <Card className="flex-1 p-2">
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
+                {places.map((place, index) => (
+                  <Animated.View key={place.id} entering={FadeInDown.duration(220).delay(index * 25)}>
+                    <Pressable
+                      onPress={() => setSelectedPlaceId(place.id)}
+                      className={cn(
+                        "rounded-xl border bg-[#0b1725] p-3",
+                        selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                      )}
+                    >
+                      <Text className="text-sm font-semibold text-white" numberOfLines={1}>
+                        {place.name}
+                      </Text>
+                      <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
+                        {place.category} • {formatDistance(place.distanceMeters)}
+                      </Text>
+                      <Text className="mt-1 text-xs text-muted" numberOfLines={2}>
+                        {place.address ?? "No address available"}
+                      </Text>
+
+                      <View className="mt-2 flex-row gap-2">
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          variant="secondary"
+                          label="Focus map"
+                          onPress={() => onFocusPlace(place.id)}
+                        />
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          label="Directions"
+                          onPress={() => onDirectionsFor(place)}
+                        />
+                      </View>
+                    </Pressable>
+                  </Animated.View>
+                ))}
+              </ScrollView>
+            </Card>
+          </Animated.View>
+        )}
 
         {selectedPlace ? (
           <Animated.View
@@ -396,8 +483,8 @@ export default function HomeScreen() {
           >
             <PlaceDetailsCard
               place={selectedPlace}
-              onPressDirections={onDirectionsPress}
-              onPressWebsite={onWebsitePress}
+              onPressDirections={() => onDirectionsFor(selectedPlace)}
+              onPressWebsite={() => onWebsiteFor(selectedPlace)}
               onToggleFavorite={onFavoriteToggle}
               isFavorite={isFavorite(selectedPlace.id)}
               websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
@@ -405,7 +492,7 @@ export default function HomeScreen() {
           </Animated.View>
         ) : null}
 
-        {places.length ? (
+        {viewMode === "map" && places.length ? (
           <Animated.ScrollView
             entering={FadeInDown.duration(300)}
             layout={LinearTransition.springify().stiffness(180)}
@@ -469,7 +556,7 @@ export default function HomeScreen() {
           {searchQuery.data ? (
             <Text className="text-sm text-muted">
               {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery} within{" "}
-              {formatDistance(radiusMeters)} • sorted by {sortMode}
+              {formatDistance(radiusMeters)} • sorted by {sortMode} • view {viewMode}
             </Text>
           ) : location.error ? (
             <Text className="text-sm text-muted">{location.error} Include a city in prompt to search anyway.</Text>
