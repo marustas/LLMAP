@@ -10,7 +10,6 @@ import {
   View
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import MapLibreGL from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { FadeInDown, FadeInUp, LinearTransition } from "react-native-reanimated";
 import type { Place, PromptSearchRequest } from "@llmap/shared";
@@ -27,6 +26,10 @@ import { PlaceDetailsCard } from "@/components/place-details-card";
 import { MapToolbar } from "@/components/map-toolbar";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
+
+type MapLibreModule = typeof import("@maplibre/maplibre-react-native").default;
+const MapLibreGL: MapLibreModule | null =
+  Platform.OS === "web" ? null : require("@maplibre/maplibre-react-native").default;
 
 const FALLBACK_CENTER = {
   latitude: 54.6872,
@@ -178,8 +181,8 @@ export default function HomeScreen() {
     FALLBACK_CENTER.latitude
   ]);
 
-  const mapViewRef = useRef<MapLibreGL.MapView>(null);
-  const cameraRef = useRef<MapLibreGL.Camera>(null);
+  const mapViewRef = useRef<any>(null);
+  const cameraRef = useRef<any>(null);
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
@@ -657,7 +660,7 @@ export default function HomeScreen() {
           </Animated.ScrollView>
         ) : null}
 
-        {viewMode === "map" ? (
+        {viewMode === "map" && MapLibreGL ? (
           <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
             <Card className="flex-1 overflow-hidden p-0">
               <MapLibreGL.MapView
