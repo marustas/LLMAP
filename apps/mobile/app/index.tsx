@@ -25,6 +25,7 @@ import { Card } from "@/components/ui/card";
 import { PlaceDetailsCard } from "@/components/place-details-card";
 import { MapMarkerDot } from "@/components/map-marker-dot";
 import { MapToolbar } from "@/components/map-toolbar";
+import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
@@ -145,6 +146,7 @@ export default function HomeScreen() {
   const [viewMode, setViewMode] = useState<ViewMode>("map");
   const [mapStyleIndex, setMapStyleIndex] = useState(0);
   const [preferMapCenter, setPreferMapCenter] = useState(false);
+  const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
@@ -233,7 +235,36 @@ export default function HomeScreen() {
     setRequestPayload((current) => (isSamePayload(current, payload) ? current : payload));
   }, [debouncedPrompt, radiusMeters, location.latitude, location.longitude]);
 
+  useEffect(() => {
+    if (!searchQuery.error) {
+      setRetryAfterSec(null);
+      return;
+    }
+
+    if (searchQuery.error instanceof ApiError && searchQuery.error.status === 429) {
+      setRetryAfterSec(searchQuery.error.retryAfterSec ?? 20);
+      return;
+    }
+
+    setRetryAfterSec(null);
+  }, [searchQuery.error]);
+
+  useEffect(() => {
+    if (!retryAfterSec || retryAfterSec <= 0) return;
+
+    const intervalId = setInterval(() => {
+      setRetryAfterSec((current) => {
+        if (!current || current <= 1) return null;
+        return current - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(intervalId);
+  }, [retryAfterSec]);
+
   async function onSearch() {
+    if (retryAfterSec && retryAfterSec > 0) return;
+
     const payload = buildPayload(prompt);
     if (!payload) return;
 
@@ -314,6 +345,8 @@ export default function HomeScreen() {
   }
 
   function onSuggestedPromptPress(suggestedPrompt: string) {
+    if (retryAfterSec && retryAfterSec > 0) return;
+
     setPrompt(suggestedPrompt);
     const payload = buildPayload(suggestedPrompt);
     if (!payload) return;
@@ -425,7 +458,7 @@ export default function HomeScreen() {
                 className="flex-1"
                 label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
                 onPress={onSearch}
-                disabled={searchQuery.isFetching || prompt.trim().length < 3}
+                disabled={searchQuery.isFetching || prompt.trim().length < 3 || Boolean(retryAfterSec)}
               />
               <Button
                 className="px-4"
@@ -619,7 +652,11 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          {searchQuery.error ? (
+          {retryAfterSec ? (
+            <Text className="text-sm text-amber-200">
+              Rate limit reached. Try again in {retryAfterSec}s.
+            </Text>
+          ) : searchQuery.error ? (
             <Text className="text-sm text-red-300">
               {searchQuery.error instanceof Error ? searchQuery.error.message : "Search failed"}
             </Text>

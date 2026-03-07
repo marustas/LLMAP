@@ -19,6 +19,23 @@ function resolveApiBaseUrl() {
 
 const API_BASE_URL = resolveApiBaseUrl();
 
+type SearchApiErrorResponse = {
+  error?: string;
+  retryAfterSec?: number;
+};
+
+export class ApiError extends Error {
+  status: number;
+  retryAfterSec?: number;
+
+  constructor(message: string, status: number, retryAfterSec?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
 export async function searchPlacesByPrompt(payload: PromptSearchRequest): Promise<PromptSearchResponse> {
   const response = await fetch(`${API_BASE_URL}/search`, {
     method: "POST",
@@ -29,8 +46,12 @@ export async function searchPlacesByPrompt(payload: PromptSearchRequest): Promis
   });
 
   if (!response.ok) {
-    const errorBody = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(errorBody?.error ?? "Search failed");
+    const errorBody = (await response.json().catch(() => null)) as SearchApiErrorResponse | null;
+    throw new ApiError(
+      errorBody?.error ?? "Search failed",
+      response.status,
+      errorBody?.retryAfterSec
+    );
   }
 
   const data = await response.json();
