@@ -100,6 +100,39 @@ function buildDirectionsUrl(latitude: number, longitude: number, name: string): 
   return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 }
 
+function buildPromptSuggestions(currentPrompt: string): string[] {
+  const normalized = currentPrompt.trim().toLowerCase();
+  if (!normalized) {
+    return [
+      "Specialty coffee nearby",
+      "Pet-friendly cafes near me",
+      "Cozy brunch places around me"
+    ];
+  }
+
+  if (normalized.includes("cafe") || normalized.includes("coffee")) {
+    return [
+      `${currentPrompt} open now`,
+      `${currentPrompt} with outdoor seating`,
+      "Specialty coffee and pastries nearby"
+    ];
+  }
+
+  if (normalized.includes("restaurant") || normalized.includes("food")) {
+    return [
+      `${currentPrompt} with vegetarian options`,
+      `${currentPrompt} highly rated`,
+      "Casual dinner spots nearby"
+    ];
+  }
+
+  return [
+    `${currentPrompt} open now`,
+    `${currentPrompt} top rated`,
+    `${currentPrompt} with free wifi`
+  ];
+}
+
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
@@ -115,6 +148,7 @@ export default function HomeScreen() {
 
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
+  const suggestedPrompts = useMemo(() => buildPromptSuggestions(prompt), [prompt]);
 
   const places = useMemo(() => {
     const source = searchQuery.data?.places ?? [];
@@ -277,6 +311,16 @@ export default function HomeScreen() {
     setPreferMapCenter(false);
     setSelectedPlaceId(placeId);
     setViewMode("map");
+  }
+
+  function onSuggestedPromptPress(suggestedPrompt: string) {
+    setPrompt(suggestedPrompt);
+    const payload = buildPayload(suggestedPrompt);
+    if (!payload) return;
+
+    setPreferMapCenter(false);
+    setSelectedPlaceId(null);
+    setRequestPayload(payload);
   }
 
   function onCycleMapStyle() {
@@ -582,9 +626,22 @@ export default function HomeScreen() {
           ) : null}
 
           {!searchQuery.isFetching && searchQuery.isFetched && !searchQuery.error && places.length === 0 ? (
-            <Text className="text-sm text-muted">
-              No places found. Try another prompt or increase the radius.
-            </Text>
+            <Animated.View entering={FadeInDown.duration(300)} className="gap-2">
+              <Text className="text-sm text-muted">
+                No places found. Try another prompt or increase the radius.
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {suggestedPrompts.map((suggestion) => (
+                  <Pressable
+                    key={suggestion}
+                    onPress={() => onSuggestedPromptPress(suggestion)}
+                    className="rounded-full border border-[#FFD166] bg-[#FFD166]/10 px-3 py-2"
+                  >
+                    <Text className="text-xs font-medium text-[#FFD166]">{suggestion}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </Animated.View>
           ) : null}
 
           {searchQuery.data ? (
