@@ -12,16 +12,21 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import MapLibreGL from "@maplibre/maplibre-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { PromptSearchRequest } from "@llmap/shared";
+import Animated, { FadeInDown, FadeInUp, LinearTransition } from "react-native-reanimated";
+import type { Place, PromptSearchRequest } from "@llmap/shared";
 import { usePromptSearch } from "@/hooks/usePromptSearch";
 import { useDeviceLocation } from "@/hooks/useDeviceLocation";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSearchStore } from "@/stores/useSearchStore";
 import { useFavoritesStore, type FavoritePlace } from "@/stores/useFavoritesStore";
+import { useUiPrefsStore } from "@/stores/useUiPrefsStore";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PlaceDetailsCard } from "@/components/place-details-card";
+import { MapMarkerDot } from "@/components/map-marker-dot";
+import { MapToolbar } from "@/components/map-toolbar";
+import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
 const FALLBACK_CENTER = {
@@ -35,6 +40,23 @@ const RADIUS_OPTIONS = [
   { label: "4.5 km", meters: 4500 },
   { label: "8 km", meters: 8000 }
 ];
+
+const SORT_OPTIONS = [
+  { label: "Smart", value: "smart" },
+  { label: "Distance", value: "distance" },
+  { label: "Name", value: "name" }
+] as const;
+
+const VIEW_MODE_OPTIONS = [
+  { label: "Map", value: "map" },
+  { label: "List", value: "list" }
+] as const;
+
+const MAP_STYLES = [
+  { label: "Classic", style: "https://demotiles.maplibre.org/style.json" },
+  { label: "Voyager", style: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json" },
+  { label: "Dark", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json" }
+] as const;
 
 function formatDistance(distanceMeters: number | undefined): string {
   if (!distanceMeters || Number.isNaN(distanceMeters)) return "Distance unknown";
@@ -77,16 +99,79 @@ function buildDirectionsUrl(latitude: number, longitude: number, name: string): 
   return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 }
 
+function buildPromptSuggestions(currentPrompt: string): string[] {
+  const normalized = currentPrompt.trim().toLowerCase();
+  if (!normalized) {
+    return [
+      "Specialty coffee nearby",
+      "Pet-friendly cafes near me",
+      "Cozy brunch places around me"
+    ];
+  }
+
+  if (normalized.includes("cafe") || normalized.includes("coffee")) {
+    return [
+      `${currentPrompt} open now`,
+      `${currentPrompt} with outdoor seating`,
+      "Specialty coffee and pastries nearby"
+    ];
+  }
+
+  if (normalized.includes("restaurant") || normalized.includes("food")) {
+    return [
+      `${currentPrompt} with vegetarian options`,
+      `${currentPrompt} highly rated`,
+      "Casual dinner spots nearby"
+    ];
+  }
+
+  return [
+    `${currentPrompt} open now`,
+    `${currentPrompt} top rated`,
+    `${currentPrompt} with free wifi`
+  ];
+}
+
 export default function HomeScreen() {
   const { prompt, setPrompt, recentPrompts, pushRecentPrompt } = useSearchStore();
   const { favorites, toggleFavorite, isFavorite } = useFavoritesStore();
+  const {
+    radiusMeters,
+    sortMode,
+    viewMode,
+    mapStyleIndex,
+    setRadiusMeters,
+    setSortMode,
+    setViewMode,
+    setMapStyleIndex
+  } = useUiPrefsStore();
   const location = useDeviceLocation();
+
   const [requestPayload, setRequestPayload] = useState<PromptSearchRequest | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
-  const [radiusMeters, setRadiusMeters] = useState(4500);
+  const [preferMapCenter, setPreferMapCenter] = useState(false);
+  const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
+
   const searchQuery = usePromptSearch(requestPayload);
   const debouncedPrompt = useDebouncedValue(prompt.trim(), 500);
-  const places = searchQuery.data?.places ?? [];
+  const suggestedPrompts = useMemo(() => buildPromptSuggestions(prompt), [prompt]);
+  const activeMapStyle = MAP_STYLES[mapStyleIndex % MAP_STYLES.length] ?? MAP_STYLES[0];
+
+  const places = useMemo(() => {
+    const source = searchQuery.data?.places ?? [];
+    if (sortMode === "smart") return source;
+
+    const cloned = [...source];
+    if (sortMode === "distance") {
+      return cloned.sort((a, b) => {
+        const distanceA = a.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        const distanceB = b.distanceMeters ?? Number.MAX_SAFE_INTEGER;
+        return distanceA - distanceB;
+      });
+    }
+
+    return cloned.sort((a, b) => a.name.localeCompare(b.name));
+  }, [searchQuery.data?.places, sortMode]);
 
   const center = useMemo(() => {
     if (searchQuery.data?.center) {
@@ -104,8 +189,11 @@ export default function HomeScreen() {
   }, [location.latitude, location.longitude, searchQuery.data?.center]);
 
   const selectedPlace = useMemo(
-    () => places.find((place) => place.id === selectedPlaceId) ?? places[0],
-    [places, selectedPlaceId]
+    () => {
+      if (preferMapCenter) return undefined;
+      return places.find((place) => place.id === selectedPlaceId) ?? places[0];
+    },
+    [places, preferMapCenter, selectedPlaceId]
   );
 
   useEffect(() => {
@@ -114,12 +202,14 @@ export default function HomeScreen() {
       return;
     }
 
+    if (preferMapCenter) return;
+
     if (selectedPlaceId && places.some((place) => place.id === selectedPlaceId)) {
       return;
     }
 
     setSelectedPlaceId(places[0].id);
-  }, [places, selectedPlaceId]);
+  }, [places, preferMapCenter, selectedPlaceId]);
 
   const cameraCenterCoordinate = useMemo(
     () =>
@@ -145,11 +235,41 @@ export default function HomeScreen() {
     const payload = buildPayload(debouncedPrompt);
     if (!payload) return;
 
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload((current) => (isSamePayload(current, payload) ? current : payload));
   }, [debouncedPrompt, radiusMeters, location.latitude, location.longitude]);
 
+  useEffect(() => {
+    if (!searchQuery.error) {
+      setRetryAfterSec(null);
+      return;
+    }
+
+    if (searchQuery.error instanceof ApiError && searchQuery.error.status === 429) {
+      setRetryAfterSec(searchQuery.error.retryAfterSec ?? 20);
+      return;
+    }
+
+    setRetryAfterSec(null);
+  }, [searchQuery.error]);
+
+  useEffect(() => {
+    if (!retryAfterSec || retryAfterSec <= 0) return;
+
+    const intervalId = setInterval(() => {
+      setRetryAfterSec((current) => {
+        if (!current || current <= 1) return null;
+        return current - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(intervalId);
+  }, [retryAfterSec]);
+
   async function onSearch() {
+    if (retryAfterSec && retryAfterSec > 0) return;
+
     const payload = buildPayload(prompt);
     if (!payload) return;
 
@@ -160,6 +280,7 @@ export default function HomeScreen() {
       return;
     }
 
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload(payload);
   }
@@ -178,15 +299,15 @@ export default function HomeScreen() {
     }
   }
 
-  async function onDirectionsPress() {
-    if (!selectedPlace) return;
-    const url = buildDirectionsUrl(selectedPlace.latitude, selectedPlace.longitude, selectedPlace.name);
+  async function onDirectionsFor(place: Place | undefined) {
+    if (!place) return;
+    const url = buildDirectionsUrl(place.latitude, place.longitude, place.name);
     await openExternalUrl(url, "No maps app was available for this device.");
   }
 
-  async function onWebsitePress() {
-    if (!selectedPlace) return;
-    const url = normalizeWebsiteUrl(selectedPlace.website);
+  async function onWebsiteFor(place: Place | undefined) {
+    if (!place) return;
+    const url = normalizeWebsiteUrl(place.website);
 
     if (!url) {
       Alert.alert("No website", "This place does not have a website listed.");
@@ -198,6 +319,7 @@ export default function HomeScreen() {
 
   function onFavoriteToggle() {
     if (!selectedPlace) return;
+    setPreferMapCenter(false);
     toggleFavorite({
       id: selectedPlace.id,
       name: selectedPlace.name,
@@ -215,8 +337,39 @@ export default function HomeScreen() {
     const payload = buildPayload(favorite.name);
     if (!payload) return;
 
+    setViewMode("map");
+    setPreferMapCenter(false);
     setSelectedPlaceId(null);
     setRequestPayload(payload);
+  }
+
+  function onFocusPlace(placeId: string) {
+    setPreferMapCenter(false);
+    setSelectedPlaceId(placeId);
+    setViewMode("map");
+  }
+
+  function onSuggestedPromptPress(suggestedPrompt: string) {
+    if (retryAfterSec && retryAfterSec > 0) return;
+
+    setPrompt(suggestedPrompt);
+    const payload = buildPayload(suggestedPrompt);
+    if (!payload) return;
+
+    setPreferMapCenter(false);
+    setSelectedPlaceId(null);
+    setRequestPayload(payload);
+  }
+
+  function onCycleMapStyle() {
+    const currentIndex = mapStyleIndex % MAP_STYLES.length;
+    setMapStyleIndex((currentIndex + 1) % MAP_STYLES.length);
+  }
+
+  function onRecenter() {
+    setViewMode("map");
+    setPreferMapCenter(true);
+    setSelectedPlaceId(null);
   }
 
   return (
@@ -229,158 +382,272 @@ export default function HomeScreen() {
       />
 
       <View className="flex-1 px-4 pt-2">
-        <View className="mb-4">
+        <Animated.View entering={FadeInUp.duration(500)} className="mb-4">
           <Text className="text-3xl font-bold text-white">Prompt your next spot</Text>
           <Text className="mt-1 text-sm text-muted">
             Type naturally: "Cool cafes nearby" or "Raf coffee in Vilnius".
           </Text>
-        </View>
+        </Animated.View>
 
-        <Card className="mb-4 p-3">
-          <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
-          <View className="mt-3 flex-row gap-2">
-            {RADIUS_OPTIONS.map((option) => (
-              <Pressable
-                key={option.meters}
-                onPress={() => setRadiusMeters(option.meters)}
-                className={cn(
-                  "rounded-full border px-3 py-1.5",
-                  radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
-                )}
-              >
-                <Text
+        <Animated.View entering={FadeInUp.duration(550).delay(80)}>
+          <Card className="mb-4 p-3">
+            <Input value={prompt} onChangeText={setPrompt} placeholder="Find cozy cafes with wifi" />
+
+            <View className="mt-3 flex-row gap-2">
+              {RADIUS_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.meters}
+                  onPress={() => setRadiusMeters(option.meters)}
                   className={cn(
-                    "text-xs font-medium",
-                    radiusMeters === option.meters ? "text-accent" : "text-muted"
+                    "rounded-full border px-3 py-1.5",
+                    radiusMeters === option.meters ? "border-accent bg-accent/20" : "border-border bg-surface"
                   )}
                 >
-                  {option.label}
-                </Text>
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      radiusMeters === option.meters ? "text-accent" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              {SORT_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setSortMode(option.value)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5",
+                    sortMode === option.value ? "border-[#FFD166] bg-[#FFD166]/15" : "border-border bg-surface"
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      sortMode === option.value ? "text-[#FFD166]" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              {VIEW_MODE_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setViewMode(option.value)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5",
+                    viewMode === option.value ? "border-white bg-white/10" : "border-border bg-surface"
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "text-xs font-medium",
+                      viewMode === option.value ? "text-white" : "text-muted"
+                    )}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2">
+              <Button
+                className="flex-1"
+                label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
+                onPress={onSearch}
+                disabled={searchQuery.isFetching || prompt.trim().length < 3 || Boolean(retryAfterSec)}
+              />
+              <Button
+                className="px-4"
+                label="Clear"
+                variant="secondary"
+                onPress={() => {
+                  setPrompt("");
+                  setSelectedPlaceId(null);
+                  setRequestPayload(null);
+                }}
+              />
+            </View>
+          </Card>
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.duration(450).delay(120)}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3" contentContainerStyle={{ gap: 8 }}>
+            {recentPrompts.map((item) => (
+              <Pressable
+                key={item}
+                className="rounded-full border border-border bg-surface px-4 py-2"
+                onPress={() => setPrompt(item)}
+              >
+                <Text className="text-xs text-white">{item}</Text>
               </Pressable>
             ))}
-          </View>
-          <View className="mt-3 flex-row gap-2">
-            <Button
-              className="flex-1"
-              label={searchQuery.isFetching ? "Searching..." : "Search with prompt"}
-              onPress={onSearch}
-              disabled={searchQuery.isFetching || prompt.trim().length < 3}
-            />
-            <Button
-              className="px-4"
-              label="Clear"
-              variant="secondary"
-              onPress={() => {
-                setPrompt("");
-                setSelectedPlaceId(null);
-                setRequestPayload(null);
-              }}
-            />
-          </View>
-        </Card>
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3" contentContainerStyle={{ gap: 8 }}>
-          {recentPrompts.map((item) => (
-            <Pressable
-              key={item}
-              className="rounded-full border border-border bg-surface px-4 py-2"
-              onPress={() => setPrompt(item)}
-            >
-              <Text className="text-xs text-white">{item}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+          </ScrollView>
+        </Animated.View>
 
         {favorites.length ? (
-          <ScrollView
+          <Animated.ScrollView
+            entering={FadeInDown.duration(450).delay(160)}
             horizontal
             showsHorizontalScrollIndicator={false}
             className="mb-3"
             contentContainerStyle={{ gap: 8 }}
           >
-            {favorites.slice(0, 10).map((favorite) => (
-              <Pressable
+            {favorites.slice(0, 10).map((favorite, index) => (
+              <Animated.View
                 key={favorite.id}
-                className="rounded-full border border-accent bg-accent/20 px-4 py-2"
-                onPress={() => onFavoritePress(favorite)}
+                entering={FadeInDown.duration(260).delay(70 + index * 35)}
               >
-                <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
-              </Pressable>
+                <Pressable
+                  className="rounded-full border border-accent bg-accent/20 px-4 py-2"
+                  onPress={() => onFavoritePress(favorite)}
+                >
+                  <Text className="text-xs font-medium text-accent">{favorite.name}</Text>
+                </Pressable>
+              </Animated.View>
             ))}
-          </ScrollView>
+          </Animated.ScrollView>
         ) : null}
 
-        <Card className="flex-1 overflow-hidden p-0">
-          <MapLibreGL.MapView style={{ flex: 1 }} mapStyle="https://demotiles.maplibre.org/style.json">
-            <MapLibreGL.Camera
-              centerCoordinate={cameraCenterCoordinate}
-              zoomLevel={selectedPlace ? 13.6 : 12.8}
-              animationDuration={600}
-              animationMode="flyTo"
-            />
-            {places.map((place) => (
-              <MapLibreGL.PointAnnotation
-                key={place.id}
-                id={place.id}
-                coordinate={[place.longitude, place.latitude]}
-                title={place.name}
-                onSelected={() => setSelectedPlaceId(place.id)}
-              >
-                <View
-                  className={cn(
-                    "rounded-full border-2 border-white",
-                    selectedPlace?.id === place.id ? "h-4 w-4 bg-[#FFD166]" : "h-3.5 w-3.5 bg-accent"
-                  )}
+        {viewMode === "map" ? (
+          <Animated.View entering={FadeInDown.duration(500).delay(200)} className="flex-1">
+            <Card className="flex-1 overflow-hidden p-0">
+              <MapLibreGL.MapView style={{ flex: 1 }} mapStyle={activeMapStyle.style}>
+                <MapLibreGL.Camera
+                  centerCoordinate={cameraCenterCoordinate}
+                  zoomLevel={selectedPlace ? 13.6 : 12.8}
+                  animationDuration={600}
+                  animationMode="flyTo"
                 />
-              </MapLibreGL.PointAnnotation>
-            ))}
-          </MapLibreGL.MapView>
-        </Card>
+                {places.map((place) => (
+                  <MapLibreGL.PointAnnotation
+                    key={place.id}
+                    id={place.id}
+                    coordinate={[place.longitude, place.latitude]}
+                    title={place.name}
+                    onSelected={() => setSelectedPlaceId(place.id)}
+                  >
+                    <MapMarkerDot selected={selectedPlace?.id === place.id} />
+                  </MapLibreGL.PointAnnotation>
+                ))}
+              </MapLibreGL.MapView>
+              <MapToolbar
+                styleLabel={activeMapStyle.label}
+                onCycleStyle={onCycleMapStyle}
+                onRecenter={onRecenter}
+              />
+            </Card>
+          </Animated.View>
+        ) : (
+          <Animated.View entering={FadeInDown.duration(350)} layout={LinearTransition.springify().stiffness(180)} className="flex-1">
+            <Card className="flex-1 p-2">
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
+                {places.map((place, index) => (
+                  <Animated.View key={place.id} entering={FadeInDown.duration(220).delay(index * 25)}>
+                    <Pressable
+                      onPress={() => setSelectedPlaceId(place.id)}
+                      className={cn(
+                        "rounded-xl border bg-[#0b1725] p-3",
+                        selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                      )}
+                    >
+                      <Text className="text-sm font-semibold text-white" numberOfLines={1}>
+                        {place.name}
+                      </Text>
+                      <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
+                        {place.category} • {formatDistance(place.distanceMeters)}
+                      </Text>
+                      <Text className="mt-1 text-xs text-muted" numberOfLines={2}>
+                        {place.address ?? "No address available"}
+                      </Text>
+
+                      <View className="mt-2 flex-row gap-2">
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          variant="secondary"
+                          label="Focus map"
+                          onPress={() => onFocusPlace(place.id)}
+                        />
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          label="Directions"
+                          onPress={() => onDirectionsFor(place)}
+                        />
+                      </View>
+                    </Pressable>
+                  </Animated.View>
+                ))}
+              </ScrollView>
+            </Card>
+          </Animated.View>
+        )}
 
         {selectedPlace ? (
-          <PlaceDetailsCard
-            place={selectedPlace}
-            onPressDirections={onDirectionsPress}
-            onPressWebsite={onWebsitePress}
-            onToggleFavorite={onFavoriteToggle}
-            isFavorite={isFavorite(selectedPlace.id)}
-            websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
-          />
+          <Animated.View
+            entering={FadeInDown.duration(350)}
+            layout={LinearTransition.springify().stiffness(180)}
+          >
+            <PlaceDetailsCard
+              place={selectedPlace}
+              onPressDirections={() => onDirectionsFor(selectedPlace)}
+              onPressWebsite={() => onWebsiteFor(selectedPlace)}
+              onToggleFavorite={onFavoriteToggle}
+              isFavorite={isFavorite(selectedPlace.id)}
+              websiteDisabled={!normalizeWebsiteUrl(selectedPlace.website)}
+            />
+          </Animated.View>
         ) : null}
 
-        {places.length ? (
-          <ScrollView
+        {viewMode === "map" && places.length ? (
+          <Animated.ScrollView
+            entering={FadeInDown.duration(300)}
+            layout={LinearTransition.springify().stiffness(180)}
             horizontal
             showsHorizontalScrollIndicator={false}
             className="mt-2"
             contentContainerStyle={{ gap: 10, paddingRight: 2 }}
           >
-            {places.slice(0, 15).map((place) => (
-              <Pressable
+            {places.slice(0, 15).map((place, index) => (
+              <Animated.View
                 key={place.id}
-                onPress={() => setSelectedPlaceId(place.id)}
-                className={cn(
-                  "w-64 rounded-2xl border bg-surface p-3",
-                  selectedPlace?.id === place.id ? "border-accent" : "border-border"
-                )}
+                entering={FadeInDown.duration(240).delay(40 + index * 28)}
               >
-                <Text className="text-sm font-semibold text-white" numberOfLines={1}>
-                  {place.name}
-                </Text>
-                <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
-                  {place.category} • {formatDistance(place.distanceMeters)}
-                </Text>
-                <Text className="mt-2 text-xs text-muted" numberOfLines={2}>
-                  {place.address ?? "No address available"}
-                </Text>
-                <View className="mt-2 self-start rounded-full border border-border px-2 py-1">
-                  <Text className="text-[10px] font-medium uppercase tracking-wide text-muted">
-                    {place.source}
+                <Pressable
+                  onPress={() => setSelectedPlaceId(place.id)}
+                  className={cn(
+                    "w-64 rounded-2xl border bg-surface p-3",
+                    selectedPlace?.id === place.id ? "border-accent" : "border-border"
+                  )}
+                >
+                  <Text className="text-sm font-semibold text-white" numberOfLines={1}>
+                    {place.name}
                   </Text>
-                </View>
-              </Pressable>
+                  <Text className="mt-1 text-xs text-muted" numberOfLines={1}>
+                    {place.category} • {formatDistance(place.distanceMeters)}
+                  </Text>
+                  <Text className="mt-2 text-xs text-muted" numberOfLines={2}>
+                    {place.address ?? "No address available"}
+                  </Text>
+                  <View className="mt-2 self-start rounded-full border border-border px-2 py-1">
+                    <Text className="text-[10px] font-medium uppercase tracking-wide text-muted">
+                      {place.source}
+                    </Text>
+                  </View>
+                </Pressable>
+              </Animated.View>
             ))}
-          </ScrollView>
+          </Animated.ScrollView>
         ) : null}
 
         <View className="mt-3 mb-2">
@@ -391,22 +658,39 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          {searchQuery.error ? (
+          {retryAfterSec ? (
+            <Text className="text-sm text-amber-200">
+              Rate limit reached. Try again in {retryAfterSec}s.
+            </Text>
+          ) : searchQuery.error ? (
             <Text className="text-sm text-red-300">
               {searchQuery.error instanceof Error ? searchQuery.error.message : "Search failed"}
             </Text>
           ) : null}
 
           {!searchQuery.isFetching && searchQuery.isFetched && !searchQuery.error && places.length === 0 ? (
-            <Text className="text-sm text-muted">
-              No places found. Try another prompt or increase the radius.
-            </Text>
+            <Animated.View entering={FadeInDown.duration(300)} className="gap-2">
+              <Text className="text-sm text-muted">
+                No places found. Try another prompt or increase the radius.
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {suggestedPrompts.map((suggestion) => (
+                  <Pressable
+                    key={suggestion}
+                    onPress={() => onSuggestedPromptPress(suggestion)}
+                    className="rounded-full border border-[#FFD166] bg-[#FFD166]/10 px-3 py-2"
+                  >
+                    <Text className="text-xs font-medium text-[#FFD166]">{suggestion}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </Animated.View>
           ) : null}
 
           {searchQuery.data ? (
             <Text className="text-sm text-muted">
               {searchQuery.data.places.length} places found for {searchQuery.data.interpretedQuery} within{" "}
-              {formatDistance(radiusMeters)}
+              {formatDistance(radiusMeters)} • sorted by {sortMode} • view {viewMode}
             </Text>
           ) : location.error ? (
             <Text className="text-sm text-muted">{location.error} Include a city in prompt to search anyway.</Text>
